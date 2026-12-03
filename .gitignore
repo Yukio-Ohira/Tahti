@@ -1,0 +1,47 @@
+# Tahti の .gitignore
+#
+# 開発環境: Windows 11、.NET SDK 11（TargetFramework は net10.0-windows）、WPF、xUnit。
+# Visual Studio、VS Code、dotnet CLI のどれで開発しても、生成物が混ざらないようにする。
+
+# .NET のビルド・発行の生成物
+bin/
+obj/
+artifacts/
+
+# IDE・エディターのユーザー固有の状態
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.rsuser
+*.sln.docstates
+
+# テスト・コードカバレッジの生成物
+TestResults/
+coverage/
+*.coverage
+*.coveragexml
+
+# ローカルの実行データ
+# タスクは SQLite に保存する。秘密のメモと下書きも入るため、DB ファイルは誤ってコミットしない。
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.log
+*.tmp
+*.dmp
+*.mdmp
+
+# ローカルの設定・資格情報（将来の AI 連携で使う鍵などに備える）
+.env
+.env.*
+!.env.example
+secrets.json
+*.pfx
+*.pem
+*.key
+
+# AI エージェントのローカル設定
+.claude/settings.local.json
