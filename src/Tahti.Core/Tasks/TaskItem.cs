@@ -1,0 +1,142 @@
+namespace Tahti.Core.Tasks;
+
+/// <summary>
+/// 1件のタスク。状態と、状態の遷移に伴って記録する日時と戻り先を持つ。
+/// </summary>
+/// <remarks>
+/// <para>
+/// 状態の遷移は、要件3章に従う。許されない遷移を試みると <see cref="InvalidTaskTransitionException"/> を投げる。
+/// 画面は、許された操作だけを出す前提であり、この例外はプログラムの誤りを早く見つけるためのものである。
+/// </para>
+/// <para>
+/// 戻り先は、保留からの再開先（<see cref="ResumeState"/>）と、履歴からの復帰先（<see cref="RestoreState"/>）の2つを持つ。
+/// 保留中に中止したタスクは、両方を同時に必要とするためである（要件4章の受け入れ条件）。
+/// </para>
+/// <para>
+/// この型は、本文、案件、期限、並び順、秘密のメモなどを、まだ持たない。それぞれの機能を作るときに足す。
+/// </para>
+/// </remarks>
+public sealed class TaskItem
+{
+    private readonly TimeProvider timeProvider;
+
+    /// <summary>
+    /// 着手前のタスクを作る。
+    /// </summary>
+    /// <param name="timeProvider">着手日時と完了日時を記録するときの、現在時刻の取得先。テストでは時刻を固定したものを渡す。</param>
+    public TaskItem(TimeProvider timeProvider)
+    {
+        ArgumentNullException.ThrowIfNull(timeProvider);
+        this.timeProvider = timeProvider;
+        State = TaskState.NotStarted;
+    }
+
+    /// <summary>現在の状態。</summary>
+    public TaskState State { get; private set; }
+
+    /// <summary>
+    /// 着手した日時。着手前のままのタスクと、着手前から直接完了したタスクは null。
+    /// </summary>
+    public DateTimeOffset? StartedAt { get; private set; }
+
+    /// <summary>
+    /// 完了した日時。完了のタスクだけが持つ。一覧へ戻すと消え、再び完了したときに新しい日時を記録する。
+    /// </summary>
+    public DateTimeOffset? CompletedAt { get; private set; }
+
+    /// <summary>
+    /// 保留から再開したときに戻る状態（着手前または着手中）。保留にしたときに記録し、再開すると消す。
+    /// </summary>
+    /// <remarks>保留中に中止したタスクでは、一覧へ戻して再開するときのために、中止の間も残る。</remarks>
+    public TaskState? ResumeState { get; private set; }
+
+    /// <summary>
+    /// 履歴から一覧へ戻したときに戻る状態（完了または中止にする直前の状態）。完了と中止のタスクだけが持つ。
+    /// </summary>
+    public TaskState? RestoreState { get; private set; }
+
+    /// <summary>
+    /// 着手する。着手前から着手中へ進め、着手日時を記録する。
+    /// </summary>
+    /// <exception cref="InvalidTaskTransitionException">着手前でないとき。</exception>
+    public void Start()
+    {
+        EnsureState(TaskTransition.Start, TaskState.NotStarted);
+        State = TaskState.InProgress;
+        StartedAt = timeProvider.GetUtcNow();
+    }
+
+    /// <summary>
+    /// 完了にする。着手前または着手中から完了へ移し、完了日時と、一覧へ戻すときの復帰先を記録する。
+    /// </summary>
+    /// <remarks>着手前から直接完了したときは、着手日時は空のままになる（要件3章）。保留からは完了にできない。</remarks>
+    /// <exception cref="InvalidTaskTransitionException">着手前でも着手中でもないとき。</exception>
+    public void Complete()
+    {
+        EnsureState(TaskTransition.Complete, TaskState.NotStarted, TaskState.InProgress);
+        RestoreState = State;
+        State = TaskState.Completed;
+        CompletedAt = timeProvider.GetUtcNow();
+    }
+
+    /// <summary>
+    /// 保留にする。着手前または着手中から保留へ移し、再開したときに戻る状態を記録する。
+    /// </summary>
+    /// <exception cref="InvalidTaskTransitionException">着手前でも着手中でもないとき。</exception>
+    public void Hold()
+    {
+        EnsureState(TaskTransition.Hold, TaskState.NotStarted, TaskState.InProgress);
+        ResumeState = State;
+        State = TaskState.OnHold;
+    }
+
+    /// <summary>
+    /// 保留から再開する。保留にする前の状態（着手前または着手中）へ戻し、再開先を消す。
+    /// </summary>
+    /// <exception cref="InvalidTaskTransitionException">保留でないとき。</exception>
+    public void Resume()
+    {
+        EnsureState(TaskTransition.Resume, TaskState.OnHold);
+        State = ResumeState ?? throw new InvalidOperationException("保留のタスクに、再開先がありません。");
+        ResumeState = null;
+    }
+
+    /// <summary>
+    /// 中止にする。着手前、着手中、保留から中止へ移し、一覧へ戻すときの復帰先を記録する。
+    /// </summary>
+    /// <remarks>保留から中止したときは、再開先を残す。一覧へ戻すと保留に戻り、そこから再開できるようにするためである。</remarks>
+    /// <exception cref="InvalidTaskTransitionException">着手前、着手中、保留のいずれでもないとき。</exception>
+    public void Cancel()
+    {
+        EnsureState(TaskTransition.Cancel, TaskState.NotStarted, TaskState.InProgress, TaskState.OnHold);
+        RestoreState = State;
+        State = TaskState.Cancelled;
+    }
+
+    /// <summary>
+    /// 履歴から一覧へ戻す。完了または中止にする直前の状態へ戻し、完了日時と復帰先を消す。
+    /// </summary>
+    /// <remarks>
+    /// 期限と着手日時は変えない（要件3章）。直前が保留なら保留へ戻り、さらに再開すると保留前の状態へ戻る。
+    /// 戻したタスクを優先順の末尾に置く処理は、並び順を扱う側で行う。
+    /// </remarks>
+    /// <exception cref="InvalidTaskTransitionException">完了でも中止でもないとき。</exception>
+    public void Restore()
+    {
+        EnsureState(TaskTransition.Restore, TaskState.Completed, TaskState.Cancelled);
+        State = RestoreState ?? throw new InvalidOperationException("履歴のタスクに、復帰先がありません。");
+        RestoreState = null;
+        CompletedAt = null;
+    }
+
+    /// <summary>
+    /// 現在の状態が、操作を実行できる状態のいずれかであることを確かめる。
+    /// </summary>
+    private void EnsureState(TaskTransition transition, params TaskState[] allowedStates)
+    {
+        if (!allowedStates.Contains(State))
+        {
+            throw new InvalidTaskTransitionException(transition, State);
+        }
+    }
+}
