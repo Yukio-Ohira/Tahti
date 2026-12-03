@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    WPF の本体。起動と画面だけを持ち、業務のロジックは Tahti.Core に置く。
+    TargetFramework は、SDK 11 のテンプレートの既定（net11.0-windows）にせず、net10.0-windows を明示する。
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>Tahti.App</RootNamespace>
+    <AssemblyName>Tahti</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Tahti.Core\Tahti.Core.csproj" />
+  </ItemGroup>
+
+</Project>

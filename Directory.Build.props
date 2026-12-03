@@ -1,0 +1,27 @@
+<Project>
+  <!--
+    すべてのプロジェクトに共通のビルド設定。
+    実行基盤は .NET 10 LTS（net10.0-windows）。開発用の SDK は 11 だが、TargetFramework は
+    SDK の既定（net11.0-windows）に任せず、各プロジェクトで明示する（docs/requirements.md の 9.1）。
+  -->
+  <PropertyGroup>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <!-- 警告を残さない。新しい警告は、その場で直す -->
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <!--
+      不要な using の検出（IDE0005）には、XML ドキュメントの生成が必要。
+      生成すると、公開される型とメンバーへのコメント漏れが、警告（CS1591）になり、
+      TreatWarningsAsErrors によってエラーになる。この警告は隠さず、コメントを書いて直す。
+    -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- 同じ入力から、同じ出力を作る -->
+    <Deterministic>true</Deterministic>
+    <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
+    <Product>Tahti</Product>
+    <Authors>Yukio Ohira</Authors>
+  </PropertyGroup>
+</Project>

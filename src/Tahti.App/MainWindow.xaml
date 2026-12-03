@@ -1,0 +1,25 @@
+<Window x:Class="Tahti.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Tahti"
+        Width="400"
+        Height="720"
+        MinWidth="300"
+        MinHeight="300"
+        ResizeMode="CanResize"
+        Topmost="False"
+        FontFamily="Yu Gothic UI"
+        FontSize="14">
+    <!--
+      小窓の骨組み。
+      幅400、高さ720は、モックの既定の大きさ（mocks 配下。Git の対象外）に合わせた仮の値。
+      既定の大きさと最小の大きさは、要件8章の「実装時に決める事項」。
+      ResizeMode は CanResize で、端のドラッグで大きさを変えられる（要件2.1）。Topmost は False で、常に最前面にしない。
+    -->
+    <Grid>
+        <TextBlock x:Name="StatusText"
+                   HorizontalAlignment="Center"
+                   VerticalAlignment="Center"
+                   Foreground="#6B635A" />
+    </Grid>
+</Window>

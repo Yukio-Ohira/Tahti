@@ -1,0 +1,36 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+indent_style = space
+indent_size = 4
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.{cs,csx}]
+dotnet_sort_system_directives_first = true
+dotnet_separate_import_directive_groups = false
+
+# 重要な規則は warning にし、ビルドで検出する（TreatWarningsAsErrors により、エラーになる）。
+csharp_using_directive_placement = outside_namespace:warning
+csharp_style_namespace_declarations = file_scoped:warning
+csharp_prefer_braces = true:warning
+dotnet_style_require_accessibility_modifiers = for_non_interface_members:warning
+dotnet_diagnostic.IDE0005.severity = warning
+
+[*.{csproj,props,targets,xml,json,yml,yaml}]
+indent_size = 2
+
+[*.xaml]
+indent_size = 4
+
+[tests/**/*.cs]
+# テスト名は、日本語や Method_Scenario_ExpectedResult の形式を使える。
+dotnet_diagnostic.CA1707.severity = none
+
+[*.sln]
+indent_style = tab
+
+[*.md]
+trim_trailing_whitespace = false

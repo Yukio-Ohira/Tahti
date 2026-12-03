@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    画面に依存しない、タスク管理のロジックを置く。
+    WPF は参照しない。状態の遷移や並び順の規則を、画面なしでテストできるようにするため。
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RootNamespace>Tahti.Core</RootNamespace>
+  </PropertyGroup>
+
+</Project>

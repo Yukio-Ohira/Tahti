@@ -2,7 +2,7 @@
 
 個人のタスクを管理する、シンプルなWindows 11向けデスクトップアプリ。付箋アプリに書いていたタスクを、忘れずに対処するために作る。
 
-> **状態: 設計段階。** 要件は決まっているが、実装は始まっていない。このリポジトリには、まだ動かせるアプリがない。
+> **状態: 開発の初期。** 要件は決まり、プロジェクトの骨組みができた。小窓が開くだけで、タスクの管理機能は、まだない。
 
 ## 概要
 
@@ -29,13 +29,39 @@ Tahtiは、画面の端に置いたままにできる小窓で、タスクの一
 
 ## セットアップ
 
-未実装のため、現時点ではセットアップ手順がない。実装が始まったら、.NET SDKのインストールと、ビルド、実行の手順を記載する。開発には、SDK 11を使い、実行基盤は.NET 10にする（[docs/requirements.md](docs/requirements.md) の9章）。
-
 動作環境はWindows 11のみを対象とする。実行基盤は、C#（.NET 10 LTS）のWPFである。
+
+### 必要なもの
+
+- Windows 11
+- .NET SDK 11（`global.json` で、11.0.100 以降の11系に固定している）。.NET SDK 10は不要。
+
+SDK 11でビルドしても、実行基盤は.NET 10になる。各プロジェクトのTargetFrameworkに `net10.0-windows` を明示しているためである。新しいプロジェクトを足すときも、SDK 11のテンプレートの既定（`net11.0-windows`）のままにしない（[docs/requirements.md](docs/requirements.md) の9章）。
+
+### ビルド・テスト・実行
+
+リポジトリのルートで、次のコマンドを実行する。
+
+```powershell
+dotnet restore
+dotnet build --configuration Release --no-restore
+dotnet test --configuration Release --no-build
+dotnet run --project src/Tahti.App/Tahti.App.csproj
+```
+
+警告はエラーとして扱う（`Directory.Build.props`）。コードを足したあとに、警告が出たら、その場で直す。
+
+### 構成
+
+| フォルダー | 内容 |
+| --- | --- |
+| `src/Tahti.Core` | 画面に依存しないロジック。状態、遷移、並び順など。WPFを参照しない |
+| `src/Tahti.App` | WPFの本体。起動と画面だけを持つ |
+| `tests/Tahti.Core.Tests` | `Tahti.Core` のテスト（xUnit） |
 
 ## 使用方法
 
-未実装のため、現時点では使用方法がない。実装後に、小窓の呼び出し方と、基本の操作を記載する。
+現時点では、アプリを起動すると、小窓が開くだけである。タスクの管理機能は、要件の章ごとに、順に実装する。実装が進んだら、小窓の呼び出し方と、基本の操作を記載する。
 
 ## ライセンス
 

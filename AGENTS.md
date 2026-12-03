@@ -8,9 +8,32 @@ Tahtiは、個人のタスクを管理するWindows 11向けのデスクトッ�
 
 ## 現在の状態
 
-設計段階で、実装は未着手である。実行基盤は、C#（.NET 10 LTS）のWPFに決定している（[docs/requirements.md](docs/requirements.md) の9章）。
+要件は決まり、プロジェクトの骨組みができた段階である。小窓が開くだけで、タスクの管理機能は、まだ実装していない。実行基盤は、C#（.NET 10 LTS）のWPFに決定している（[docs/requirements.md](docs/requirements.md) の9章）。
 
-開発に使うSDKは、SDK 11である。SDK 10は入れない。プロジェクトのTargetFrameworkには `net10.0-windows` を明示する（SDK 11のWPFテンプレートの既定は `net11.0-windows` なので、そのままにしない）。
+開発に使うSDKは、SDK 11である。SDK 10は入れない。プロジェクトのTargetFrameworkには `net10.0-windows` を明示する（SDK 11のWPFテンプレートの既定は `net11.0-windows` なので、そのままにしない）。`dotnet new` で作ったプロジェクトは、必ずTargetFrameworkを書き換える。
+
+## プロジェクトの構成
+
+| フォルダー | 内容 |
+| --- | --- |
+| `src/Tahti.Core` | 画面に依存しないロジック（状態、遷移、並び順、案件ごとの表示の規則）。WPFを参照しない |
+| `src/Tahti.App` | WPFの本体。起動と画面だけを持ち、業務の規則は `Tahti.Core` に置く |
+| `tests/Tahti.Core.Tests` | `Tahti.Core` のテスト（xUnit）。規則を足すときは、テストも一緒に足す |
+
+- 状態の遷移や並び順の更新のような、要件の規則は、`Tahti.Core` に書き、画面なしでテストする。画面に規則を書かない。
+- 設定は、ルートの `Directory.Build.props`（共通のビルド設定）、`Directory.Packages.props`（パッケージの版の一括管理）、`.editorconfig`、`global.json`（SDKの固定）にある。パッケージの版は、csprojに書かず、`Directory.Packages.props` にだけ書く。
+- 警告はエラーとして扱う。警告を `NoWarn` で隠さず、原因を直す。
+
+## ビルド・テスト・実行
+
+```powershell
+dotnet restore
+dotnet build --configuration Release --no-restore
+dotnet test --configuration Release --no-build
+dotnet run --project src/Tahti.App/Tahti.App.csproj
+```
+
+コードを変更したら、ビルドとテストを通してから、作業を終える。
 
 ## ドキュメント
 

@@ -1,0 +1,13 @@
+# OS や Git の設定に左右されない差分にする。Windows の .NET と WPF も LF を扱える。
+* text=auto eol=lf
+
+# Windows のコマンドスクリプトだけは CRLF を維持する。
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# バイナリを改行変換の対象にしない。
+*.gif binary
+*.ico binary
+*.jpeg binary
+*.jpg binary
+*.png binary
