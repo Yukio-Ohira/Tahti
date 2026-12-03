@@ -10,6 +10,8 @@ Tahtiは、個人のタスクを管理するWindows 11向けのデスクトッ�
 
 設計段階で、実装は未着手である。実行基盤は、C#（.NET 10 LTS）のWPFに決定している（[docs/requirements.md](docs/requirements.md) の9章）。
 
+開発に使うSDKは、SDK 11である。SDK 10は入れない。プロジェクトのTargetFrameworkには `net10.0-windows` を明示する（SDK 11のWPFテンプレートの既定は `net11.0-windows` なので、そのままにしない）。
+
 ## ドキュメント
 
 | ファイル | 内容 |
