@@ -13,7 +13,7 @@ namespace Tahti.Core.Tasks;
 /// 保留中に中止したタスクは、両方を同時に必要とするためである（要件4章の受け入れ条件）。
 /// </para>
 /// <para>
-/// この型は、本文、案件、期限、並び順、秘密のメモなどを、まだ持たない。それぞれの機能を作るときに足す。
+/// 案件（Project）は持つ。並び順は <see cref="PriorityOrder"/> が持つ。本文、期限、秘密のメモなどは、まだ持たない。それぞれの機能を作るときに足す。
 /// </para>
 /// </remarks>
 public sealed class TaskItem
@@ -54,6 +54,24 @@ public sealed class TaskItem
     /// 履歴から一覧へ戻したときに戻る状態（完了または中止にする直前の状態）。完了と中止のタスクだけが持つ。
     /// </summary>
     public TaskState? RestoreState { get; private set; }
+
+    /// <summary>
+    /// 案件名。null は未分類。案件は入力時に指定せず、後から割り当てる（要件2.3）。
+    /// </summary>
+    public string? Project { get; private set; }
+
+    /// <summary>
+    /// 案件を割り当てる、または変える。優先順での位置は変えない（要件2.3）。
+    /// </summary>
+    /// <param name="project">案件名。前後の空白は取り除く。空白だけの名前と null は未分類になる。</param>
+    /// <remarks>
+    /// 案件は、どの状態のタスクでも変えられる。完了・中止のタスクも、履歴の検索で案件名を使うため。
+    /// </remarks>
+    public void AssignProject(string? project)
+    {
+        string? trimmed = project?.Trim();
+        Project = string.IsNullOrEmpty(trimmed) ? null : trimmed;
+    }
 
     /// <summary>
     /// 着手する。着手前から着手中へ進め、着手日時を記録する。
