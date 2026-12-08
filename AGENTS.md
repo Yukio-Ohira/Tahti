@@ -17,7 +17,7 @@ Tahtiは、個人のタスクを管理するWindows 11向けのデスクトッ�
 | フォルダー | 内容 |
 | --- | --- |
 | `src/Tahti.Core` | 画面に依存しないロジック（状態、遷移、並び順、案件ごとの表示の規則）。WPFを参照しない |
-| `src/Tahti.Storage` | タスクのSQLiteへの保存と読み込み。保存の規則（整合性の確認）は `Tahti.Core` に置き、ここは書き込みと読み込みだけを行う。WPFを参照しない |
+| `src/Tahti.Storage` | タスクのSQLiteへの保存と読み込み。保存の規則（整合性の確認）は `Tahti.Core` に置き、ここは書き込みと読み込みを行う。画面の操作の窓口（`ListSession`。操作を一覧の複製に行い、保存に成功したときだけ採用する）も置く。画面なしでテストするため。WPFを参照しない |
 | `src/Tahti.App` | WPFの本体。起動と画面だけを持ち、業務の規則は `Tahti.Core` に置く |
 | `tests/Tahti.Core.Tests` | `Tahti.Core` のテスト（xUnit）。規則を足すときは、テストも一緒に足す |
 | `tests/Tahti.Storage.Tests` | `Tahti.Storage` のテスト（xUnit）。実際のSQLiteのファイルを一時フォルダーに作って確かめる |

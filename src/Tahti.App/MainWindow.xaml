@@ -8,18 +8,220 @@
         MinHeight="300"
         ResizeMode="CanResize"
         Topmost="False"
+        Background="#FBF8F3"
         FontFamily="Yu Gothic UI"
         FontSize="14">
     <!--
-      小窓の骨組み。
-      幅400、高さ720は、モックの既定の大きさ（mocks 配下。Git の対象外）に合わせた仮の値。
-      既定の大きさと最小の大きさは、要件8章の「実装時に決める事項」。
+      小窓（一覧の画面）。色と寸法は、mocks/claude/styles.css の値に合わせる（モックで確定した案 A1・B1・C2）。
       ResizeMode は CanResize で、端のドラッグで大きさを変えられる（要件2.1）。Topmost は False で、常に最前面にしない。
+      並び、件数、次の操作、期限の文字は、Tahti.Core の ListScreenModel が作る。この画面は表示と操作の呼び出しだけを行う。
     -->
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
+
+        <SolidColorBrush x:Key="InkBrush" Color="#33302B" />
+        <SolidColorBrush x:Key="MutedBrush" Color="#6B635A" />
+        <SolidColorBrush x:Key="RowBrush" Color="#FFFFFF" />
+        <SolidColorBrush x:Key="RowBorderBrush" Color="#EAE3D8" />
+        <SolidColorBrush x:Key="SoftFore" Color="#235F58" />
+        <SolidColorBrush x:Key="SoftBack" Color="#EAF4F2" />
+        <SolidColorBrush x:Key="SoftBorder" Color="#B9D9D3" />
+        <SolidColorBrush x:Key="FootBack" Color="#F2ECE2" />
+        <SolidColorBrush x:Key="FootBorder" Color="#E3DACD" />
+
+        <Style x:Key="SoftButton" TargetType="Button">
+            <Setter Property="Height" Value="28" />
+            <Setter Property="MinWidth" Value="48" />
+            <Setter Property="Padding" Value="8,0" />
+            <Setter Property="Margin" Value="0" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="Foreground" Value="{StaticResource SoftFore}" />
+            <Setter Property="Background" Value="{StaticResource SoftBack}" />
+            <Setter Property="BorderBrush" Value="{StaticResource SoftBorder}" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+
+        <!--
+          一覧の1行。優先順の表示と案件ごとの表示で、同じ見た目を使う。
+          左は、本文と2行目（状態の印、期限、案件名）。右は、次の操作（あれば）と行メニュー。
+          行の箱は、最小の高さ68px・角丸12px。本文が長いときは、折り返して高さが伸びる。案件名は、優先順の表示だけに出す（ShowProject）。
+        -->
+        <DataTemplate x:Key="RowTemplate">
+            <Border MinHeight="68"
+                    Margin="0,0,0,8"
+                    Padding="8,0"
+                    Background="{StaticResource RowBrush}"
+                    BorderBrush="{StaticResource RowBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="12">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,6,0,6">
+                        <!-- 本文は全文を折り返す。省略しない（要件2.2、レビュー R-004）。行の高さは本文に合わせて伸びる -->
+                        <TextBlock Text="{Binding Title}"
+                                   TextWrapping="Wrap"
+                                   Foreground="{StaticResource InkBrush}" />
+                        <DockPanel Margin="0,4,0,0" Height="20">
+                            <Border DockPanel.Dock="Left"
+                                    Width="56"
+                                    Height="20"
+                                    CornerRadius="10"
+                                    BorderThickness="1"
+                                    BorderBrush="{Binding ChipBackground}"
+                                    Background="{Binding ChipBackground}">
+                                <TextBlock Text="{Binding StateName}"
+                                           FontSize="12"
+                                           FontWeight="Bold"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center"
+                                           Foreground="{Binding ChipForeground}" />
+                            </Border>
+                            <TextBlock Text="{Binding DueText}"
+                                       Margin="8,0,0,0"
+                                       FontSize="12"
+                                       VerticalAlignment="Center"
+                                       Foreground="{StaticResource MutedBrush}" />
+                            <TextBlock Text="{Binding ProjectName}"
+                                       Margin="8,0,0,0"
+                                       FontSize="12"
+                                       TextTrimming="CharacterEllipsis"
+                                       TextAlignment="Right"
+                                       VerticalAlignment="Center"
+                                       Visibility="{Binding ShowProject, Converter={StaticResource BoolToVisibility}}"
+                                       Foreground="{StaticResource MutedBrush}" />
+                        </DockPanel>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0">
+                        <Button Content="{Binding NextLabel}"
+                                Style="{StaticResource SoftButton}"
+                                Visibility="{Binding HasNext, Converter={StaticResource BoolToVisibility}}"
+                                Tag="{Binding Id}"
+                                Click="OnNextClick" />
+                        <!-- 行メニュー。モックの .menu（白地・白枠、文字は灰色） -->
+                        <Button Content="…"
+                                Width="22"
+                                Height="28"
+                                Margin="2,0,0,0"
+                                Padding="0"
+                                FontSize="16"
+                                Foreground="{StaticResource MutedBrush}"
+                                Background="#FFFFFF"
+                                BorderBrush="#FFFFFF"
+                                Cursor="Hand"
+                                Tag="{Binding Id}"
+                                Click="OnMenuClick" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </DataTemplate>
+
+        <!-- 案件ごとの表示の見出し（案件名の見出しの下に、その案件の行を並べる） -->
+        <DataTemplate x:Key="GroupTemplate">
+            <StackPanel Margin="0,4,0,8">
+                <TextBlock Text="{Binding Title}"
+                           FontSize="13"
+                           FontWeight="Bold"
+                           Foreground="{StaticResource InkBrush}"
+                           Margin="2,4,0,6" />
+                <ItemsControl ItemsSource="{Binding Rows}"
+                              ItemTemplate="{StaticResource RowTemplate}" />
+            </StackPanel>
+        </DataTemplate>
+    </Window.Resources>
+
     <Grid>
-        <TextBlock x:Name="StatusText"
-                   HorizontalAlignment="Center"
-                   VerticalAlignment="Center"
-                   Foreground="#6B635A" />
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- 上端: 見出しと、表示の切り替え（優先順・案件ごと） -->
+        <DockPanel Grid.Row="0" Margin="14,10,14,4">
+            <TextBlock DockPanel.Dock="Left"
+                       Text="一覧"
+                       FontSize="16"
+                       FontWeight="Bold"
+                       Foreground="{StaticResource InkBrush}"
+                       VerticalAlignment="Center" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="PriorityViewButton"
+                        Content="優先順"
+                        Style="{StaticResource SoftButton}"
+                        Click="OnPriorityViewClick" />
+                <Button x:Name="ByProjectViewButton"
+                        Content="案件ごと"
+                        Margin="6,0,0,0"
+                        Style="{StaticResource SoftButton}"
+                        Click="OnByProjectViewClick" />
+            </StackPanel>
+        </DockPanel>
+
+        <!--
+          入力欄: 既定は1行。Enter で登録し、Shift+Enter で改行する（要件2.3、8章。レビュー R-005）。
+          日本語入力の変換中の Enter は登録しない。空のときだけ案内を重ねる。
+          高さは、1行（34px）から、内容に合わせて最大 120px まで伸びる。
+        -->
+        <Grid Grid.Row="1" Margin="14,6,14,8">
+            <TextBox x:Name="InputBox"
+                     MinHeight="34"
+                     MaxHeight="120"
+                     Padding="12,6"
+                     VerticalContentAlignment="Center"
+                     AcceptsReturn="True"
+                     TextWrapping="Wrap"
+                     VerticalScrollBarVisibility="Auto"
+                     Background="#FFFFFF"
+                     BorderBrush="#8C8378"
+                     BorderThickness="1"
+                     Foreground="{StaticResource InkBrush}"
+                     PreviewKeyDown="OnInputKeyDown"
+                     TextChanged="OnInputTextChanged" />
+            <TextBlock x:Name="InputHint"
+                       Text="タスクを入れて Enter で追加"
+                       Margin="13,9,0,0"
+                       VerticalAlignment="Top"
+                       IsHitTestVisible="False"
+                       Foreground="#7A7165" />
+        </Grid>
+
+        <!-- 一覧の本体。優先順は1列、案件ごとは見出しの下に並べる。どちらも、行の見た目は同じ -->
+        <ScrollViewer Grid.Row="2"
+                      VerticalScrollBarVisibility="Auto"
+                      Padding="14,4,14,10">
+            <StackPanel>
+                <ItemsControl x:Name="PriorityRows"
+                              Visibility="Collapsed"
+                              ItemTemplate="{StaticResource RowTemplate}" />
+                <ItemsControl x:Name="GroupedRows"
+                              Visibility="Collapsed"
+                              ItemTemplate="{StaticResource GroupTemplate}" />
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- 下端: 着手中の件数と、今週の完了件数（要件2.2） -->
+        <Border Grid.Row="3"
+                Background="{StaticResource FootBack}"
+                BorderBrush="{StaticResource FootBorder}"
+                BorderThickness="0,1,0,0"
+                Height="36"
+                Padding="14,0">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock x:Name="InProgressText"
+                           FontSize="12"
+                           Foreground="{StaticResource MutedBrush}" />
+                <TextBlock x:Name="CompletedText"
+                           Margin="16,0,0,0"
+                           FontSize="12"
+                           Foreground="{StaticResource MutedBrush}" />
+            </StackPanel>
+        </Border>
     </Grid>
 </Window>

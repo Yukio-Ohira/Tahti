@@ -299,4 +299,77 @@ public sealed class TaskBoardTests
         Assert.Equal<TaskItem>([second, first], board.OrderedItems);
         Assert.Equal(3, board.Tasks.Count);
     }
+
+    /// <summary>
+    /// 一覧の複製は、元と同じ内容（状態、本文、案件、期限、並び、履歴）を持つことを確かめる。
+    /// </summary>
+    [Fact]
+    public void 複製は元と同じ内容を持つ()
+    {
+        var board = new TaskBoard(clock);
+        TaskItem first = board.AddTask("一件目", "案件A");
+        TaskItem second = board.AddTask("二件目");
+        TaskItem done = board.AddTask("完了したもの", "案件B");
+        board.SetDueDate(first, new DateOnly(2026, 12, 10));
+        board.Start(first);
+        board.Hold(second);
+        board.Complete(done);
+
+        TaskBoard copy = board.Clone();
+
+        Assert.Equal(board.Tasks.Select(task => task.ToSnapshot()), copy.Tasks.Select(task => task.ToSnapshot()));
+        Assert.Equal(board.OrderedItems.Select(task => task.Id), copy.OrderedItems.Select(task => task.Id));
+        Assert.Equal(3, copy.Tasks.Count);
+        Assert.Equal(2, copy.OrderedItems.Count);
+    }
+
+    /// <summary>
+    /// 一覧の複製は、元とは別のインスタンスで、片方に操作しても、もう片方は変わらないことを確かめる。
+    /// 保存を試す操作を複製に行い、保存に失敗したときに、元の一覧をそのまま残すために使う。
+    /// </summary>
+    [Fact]
+    public void 複製への操作は元に影響せず_元への操作も複製に影響しない()
+    {
+        var board = new TaskBoard(clock);
+        TaskItem first = board.AddTask("一件目");
+        board.AddTask("二件目");
+
+        TaskBoard copy = board.Clone();
+        TaskItem copiedFirst = copy.OrderedItems[0];
+        Assert.NotSame(first, copiedFirst);
+        Assert.Equal(first.Id, copiedFirst.Id);
+
+        // 複製への操作は、元に影響しない
+        copy.Start(copiedFirst);
+        copy.AddTask("複製だけの三件目");
+        Assert.Equal(TaskState.NotStarted, first.State);
+        Assert.Equal(2, board.OrderedItems.Count);
+
+        // 元への操作は、複製に影響しない
+        board.Hold(board.OrderedItems[1]);
+        Assert.Equal(TaskState.NotStarted, copy.OrderedItems[1].State);
+        Assert.Equal(3, copy.OrderedItems.Count);
+    }
+
+    /// <summary>
+    /// 一覧の複製は、複製の中のタスクで操作でき、優先順の規則を保つことを確かめる。
+    /// </summary>
+    [Fact]
+    public void 複製は整合した一覧として操作できる()
+    {
+        var board = new TaskBoard(clock);
+        board.AddTask("A", "案件A");
+        board.AddTask("B", "案件B");
+        board.AddTask("C", "案件A");
+
+        TaskBoard copy = board.Clone();
+        TaskItem last = copy.OrderedItems[2];
+
+        Assert.True(copy.MoveUp(last));
+        copy.AdvanceNext(copy.OrderedItems[0]);
+        copy.Complete(copy.OrderedItems[0]);
+
+        Assert.Equal(2, copy.OrderedItems.Count);
+        Assert.All(copy.OrderedItems, task => Assert.Contains(task, copy.Tasks));
+    }
 }

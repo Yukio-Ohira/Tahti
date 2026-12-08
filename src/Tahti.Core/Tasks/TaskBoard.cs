@@ -108,6 +108,29 @@ public sealed class TaskBoard
     }
 
     /// <summary>
+    /// 一覧の複製を作る。複製は、元と同じ内容を持ち、元とは別のタスクのインスタンスで構成される。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 保存を伴う操作を、まず複製に行い、保存に成功したときだけ複製を採用するために使う。
+    /// 保存に失敗したときは、元の一覧がそのまま残るため、保存先を読み直さずに、安全に再試行できる。
+    /// </para>
+    /// <para>
+    /// タスクは、保存用の値（<see cref="TaskItem.ToSnapshot"/>）から作り直す。識別子と優先順の並びは、元と同じである。
+    /// </para>
+    /// </remarks>
+    /// <returns>元と同じ内容の、独立した一覧。</returns>
+    public TaskBoard Clone()
+    {
+        // 識別子ごとに、複製したタスクを引けるようにする。優先順は、複製したタスクを同じ並びで並べ直す
+        Dictionary<Guid, TaskItem> copies = tasks.ToDictionary(
+            task => task.Id,
+            task => TaskItem.FromSnapshot(task.ToSnapshot(), timeProvider));
+        IEnumerable<TaskItem> ordered = order.Items.Select(task => copies[task.Id]);
+        return From(tasks.Select(task => copies[task.Id]), ordered, timeProvider);
+    }
+
+    /// <summary>
     /// すべてのタスク（一覧に出るものと、履歴のもの）。読み取り専用。
     /// </summary>
     public IReadOnlyList<TaskItem> Tasks => tasks.AsReadOnly();
@@ -246,6 +269,46 @@ public sealed class TaskBoard
     {
         RequireMember(task);
         task.SetDueDate(dueDate);
+    }
+
+    /// <summary>
+    /// 優先順の表示で、1つ上へ動かせるかを返す。動かさない（副作用はない）。画面の行メニューの有効・無効に使う。
+    /// </summary>
+    /// <param name="task">確かめるタスク。この一覧にあること。</param>
+    public bool CanMoveUp(TaskItem task)
+    {
+        RequireMember(task);
+        return order.CanMoveUp(task);
+    }
+
+    /// <summary>
+    /// 優先順の表示で、1つ下へ動かせるかを返す。動かさない（副作用はない）。
+    /// </summary>
+    /// <param name="task">確かめるタスク。この一覧にあること。</param>
+    public bool CanMoveDown(TaskItem task)
+    {
+        RequireMember(task);
+        return order.CanMoveDown(task);
+    }
+
+    /// <summary>
+    /// 案件ごとの表示で、同じ案件の中で1つ上へ動かせるかを返す。動かさない（副作用はない）。
+    /// </summary>
+    /// <param name="task">確かめるタスク。この一覧にあること。</param>
+    public bool CanMoveUpInProject(TaskItem task)
+    {
+        RequireMember(task);
+        return order.CanMoveUpInProject(task);
+    }
+
+    /// <summary>
+    /// 案件ごとの表示で、同じ案件の中で1つ下へ動かせるかを返す。動かさない（副作用はない）。
+    /// </summary>
+    /// <param name="task">確かめるタスク。この一覧にあること。</param>
+    public bool CanMoveDownInProject(TaskItem task)
+    {
+        RequireMember(task);
+        return order.CanMoveDownInProject(task);
     }
 
     /// <summary>

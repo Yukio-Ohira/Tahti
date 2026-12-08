@@ -1,0 +1,155 @@
+using Tahti.Core.Tasks;
+
+namespace Tahti.Storage;
+
+/// <summary>
+/// 一覧の画面の、操作の窓口（読み込み、操作、保存）。
+/// </summary>
+/// <remarks>
+/// <para>
+/// 画面は、この窓口を通して操作する。画面に保存の手順を書かないためである。WPF の型には依存せず、画面なしでテストできる。
+/// </para>
+/// <para>
+/// 操作のたびに、一覧を保存する（要件4章）。操作は、一覧の複製に行い、保存に成功したときだけ、複製を表示する一覧にする。
+/// 保存に失敗したら、表示している一覧は操作前のまま残り、例外（<see cref="SaveFailedException"/>）を外へ伝える。画面は理由を出す。失敗を黙って握りつぶさない。
+/// </para>
+/// </remarks>
+public sealed class ListSession
+{
+    private readonly TaskRepository repository;
+    private readonly TimeProvider timeProvider;
+    private readonly TimeZoneInfo timeZone;
+
+    /// <summary>
+    /// 窓口を作り、保存先を読み込む。読み込めなければ、例外を投げ、保存先には何も書かない。
+    /// </summary>
+    /// <param name="databasePath">SQLite のファイルのパス。</param>
+    /// <param name="timeProvider">現在時刻の取得先。本番ではシステムの時刻を渡す。</param>
+    /// <param name="timeZone">今日と完了日時の日付を決めるタイムゾーン。通常は <see cref="TimeZoneInfo.Local"/>。</param>
+    /// <exception cref="InvalidDataException">保存したデータの形式が想定と違うとき。</exception>
+    /// <exception cref="InvalidTaskSnapshotException">保存した値が、状態の遷移の規則に合わないとき。</exception>
+    public ListSession(string databasePath, TimeProvider timeProvider, TimeZoneInfo timeZone)
+    {
+        ArgumentNullException.ThrowIfNull(timeProvider);
+        ArgumentNullException.ThrowIfNull(timeZone);
+        this.timeProvider = timeProvider;
+        this.timeZone = timeZone;
+        repository = new TaskRepository(databasePath);
+
+        // 読み込みの失敗は、ここで例外になる。その場合、保存は一度も行わない（上書きしない）
+        Board = repository.LoadBoard(timeProvider);
+    }
+
+    /// <summary>
+    /// 表示している一覧。操作は、この窓口のメソッドで行う。
+    /// 操作に成功して保存できたときに、操作後の一覧に差し替わる。保存に失敗したときは、操作前のまま残る。
+    /// </summary>
+    public TaskBoard Board { get; private set; }
+
+    /// <summary>
+    /// 今日の日付（利用者のタイムゾーン）。
+    /// </summary>
+    public DateOnly Today => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(timeProvider.GetUtcNow(), timeZone).DateTime);
+
+    /// <summary>
+    /// 表示の値を作る。
+    /// </summary>
+    /// <param name="view">表示の切り替え。</param>
+    public ListScreenModel Model(ListViewMode view) => ListScreenModel.Create(Board, view, Today, timeZone);
+
+    /// <summary>
+    /// 本文を指定して、新しいタスクを末尾に加え、保存する（要件2.3）。
+    /// </summary>
+    /// <param name="title">本文。空なら拒否する。</param>
+    /// <exception cref="ArgumentException">本文が空のとき。</exception>
+    /// <exception cref="SaveFailedException">保存に失敗したとき。一覧は操作前のまま残る。</exception>
+    public void AddTask(string title)
+    {
+        Apply(board =>
+        {
+            board.AddTask(title);
+            return true;
+        });
+    }
+
+    /// <summary>
+    /// 次の操作（行のボタン）を行い、保存する。
+    /// </summary>
+    /// <param name="id">行のタスクの識別子。</param>
+    /// <exception cref="SaveFailedException">保存に失敗したとき。一覧は操作前のまま残る。</exception>
+    public void AdvanceNext(Guid id)
+    {
+        Apply(board =>
+        {
+            board.AdvanceNext(Find(board, id));
+            return true;
+        });
+    }
+
+    /// <summary>
+    /// 優先順の表示で、1つ上へ動かし、保存する。動かせなければ何もしない。
+    /// </summary>
+    /// <param name="id">行のタスクの識別子。</param>
+    /// <exception cref="SaveFailedException">保存に失敗したとき。一覧は操作前のまま残る。</exception>
+    public void MoveUp(Guid id) => Apply(board => board.MoveUp(Find(board, id)));
+
+    /// <summary>
+    /// 優先順の表示で、1つ下へ動かし、保存する。動かせなければ何もしない。
+    /// </summary>
+    /// <param name="id">行のタスクの識別子。</param>
+    /// <exception cref="SaveFailedException">保存に失敗したとき。一覧は操作前のまま残る。</exception>
+    public void MoveDown(Guid id) => Apply(board => board.MoveDown(Find(board, id)));
+
+    /// <summary>
+    /// 案件ごとの表示で、同じ案件の中で1つ上へ動かし、保存する。動かせなければ何もしない。
+    /// </summary>
+    /// <param name="id">行のタスクの識別子。</param>
+    /// <exception cref="SaveFailedException">保存に失敗したとき。一覧は操作前のまま残る。</exception>
+    public void MoveUpInProject(Guid id) => Apply(board => board.MoveUpInProject(Find(board, id)));
+
+    /// <summary>
+    /// 案件ごとの表示で、同じ案件の中で1つ下へ動かし、保存する。動かせなければ何もしない。
+    /// </summary>
+    /// <param name="id">行のタスクの識別子。</param>
+    /// <exception cref="SaveFailedException">保存に失敗したとき。一覧は操作前のまま残る。</exception>
+    public void MoveDownInProject(Guid id) => Apply(board => board.MoveDownInProject(Find(board, id)));
+
+    /// <summary>
+    /// 操作を、一覧の複製に行い、保存に成功したときだけ、複製を表示する一覧にする。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 保存に失敗したときは、複製を捨てる。表示している一覧（<see cref="Board"/>）は操作前のまま残るため、
+    /// 保存先を読み直さなくても、一覧は保存先と食い違わない。保存先が一時的に読めなくても、同じ操作を安全に再試行できる
+    /// （同じ操作が二重に適用されることはない。レビュー R-001）。
+    /// </para>
+    /// <para>
+    /// 操作が何も変えなかったとき（動かせない、など）は、保存も差し替えもしない。
+    /// </para>
+    /// </remarks>
+    /// <param name="operation">複製に行う操作。一覧を変えたら true、何も変えなかったら false を返す。</param>
+    /// <exception cref="SaveFailedException">保存に失敗したとき。</exception>
+    private void Apply(Func<TaskBoard, bool> operation)
+    {
+        TaskBoard copy = Board.Clone();
+        if (!operation(copy))
+        {
+            return;
+        }
+
+        // 保存に失敗したら、ここで例外になり、Board は操作前のまま残る
+        repository.Save(copy);
+        Board = copy;
+    }
+
+    /// <summary>
+    /// 識別子から、一覧のタスクを探す。
+    /// </summary>
+    /// <param name="board">探す対象の一覧。</param>
+    /// <param name="id">タスクの識別子。</param>
+    private static TaskItem Find(TaskBoard board, Guid id)
+    {
+        TaskItem? task = board.Tasks.FirstOrDefault(item => item.Id == id);
+        return task ?? throw new ArgumentException("この一覧にないタスクです。", nameof(id));
+    }
+}

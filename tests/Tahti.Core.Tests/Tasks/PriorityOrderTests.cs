@@ -443,4 +443,46 @@ public sealed class PriorityOrderTests
         // 5件の並び 120 通り × 同じ案件の順序対 6 組 × 前後 2 通り
         Assert.Equal(120 * 6 * 2, checkedCases);
     }
+
+    /// <summary>
+    /// 上へ・下への可否（CanMove…）は、実際に動かせるかと一致することを、すべての並びと位置で確かめる。
+    /// 可否の問い合わせは動かさず、可否が真のときは実際に動き、偽のときは動かないことを確かめる。
+    /// </summary>
+    [Fact]
+    public void 可否の問い合わせは_実際の操作と一致し_問い合わせ自体は動かさない()
+    {
+        TaskItem a = NewTask("案件A");
+        TaskItem b = NewTask("案件B");
+        TaskItem c = NewTask("案件A");
+        TaskItem d = NewTask();
+
+        int checkedCases = 0;
+        foreach (TaskItem[] permutation in Permutations([a, b, c, d]))
+        {
+            foreach (TaskItem task in permutation)
+            {
+                // 可否は、その時点の並びで決まる。操作ごとに、同じ並びを作り直して確かめる
+                PriorityOrder probe = OrderOf(permutation);
+                List<TaskItem> before = probe.Items.ToList();
+
+                // 問い合わせは、並びを変えない
+                bool up = probe.CanMoveUp(task);
+                bool down = probe.CanMoveDown(task);
+                bool upInProject = probe.CanMoveUpInProject(task);
+                bool downInProject = probe.CanMoveDownInProject(task);
+                Assert.Equal(before, probe.Items);
+
+                // 可否は、実際の操作の結果と一致する（動かせれば true、動かせなければ false で並びは変わらない）
+                Assert.Equal(up, OrderOf(permutation).MoveUp(task));
+                Assert.Equal(down, OrderOf(permutation).MoveDown(task));
+                Assert.Equal(upInProject, OrderOf(permutation).MoveUpInProject(task));
+                Assert.Equal(downInProject, OrderOf(permutation).MoveDownInProject(task));
+
+                checkedCases++;
+            }
+        }
+
+        // 4件の並び 24 通り × 各タスク 4 件
+        Assert.Equal(24 * 4, checkedCases);
+    }
 }

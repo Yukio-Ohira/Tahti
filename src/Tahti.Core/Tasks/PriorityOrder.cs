@@ -133,6 +133,52 @@ public sealed class PriorityOrder
     }
 
     /// <summary>
+    /// 優先順の表示で、タスクを1つ上へ動かせるかを返す。動かさない（副作用はない）。
+    /// </summary>
+    /// <param name="task">確かめるタスク。優先順にあること。</param>
+    /// <returns>先頭でなければ true。</returns>
+    /// <exception cref="ArgumentException">優先順にないタスクのとき。</exception>
+    public bool CanMoveUp(TaskItem task)
+    {
+        return RequireListed(task, nameof(task)) > 0;
+    }
+
+    /// <summary>
+    /// 優先順の表示で、タスクを1つ下へ動かせるかを返す。動かさない（副作用はない）。
+    /// </summary>
+    /// <param name="task">確かめるタスク。優先順にあること。</param>
+    /// <returns>末尾でなければ true。</returns>
+    /// <exception cref="ArgumentException">優先順にないタスクのとき。</exception>
+    public bool CanMoveDown(TaskItem task)
+    {
+        return RequireListed(task, nameof(task)) < items.Count - 1;
+    }
+
+    /// <summary>
+    /// 案件ごとの表示で、タスクを同じ案件の中で1つ上へ動かせるかを返す。動かさない（副作用はない）。
+    /// </summary>
+    /// <param name="task">確かめるタスク。優先順にあること。</param>
+    /// <returns>同じ案件の中に、より上のタスクがあれば true。</returns>
+    /// <exception cref="ArgumentException">優先順にないタスクのとき。</exception>
+    public bool CanMoveUpInProject(TaskItem task)
+    {
+        int index = RequireListed(task, nameof(task));
+        return items.Take(index).Any(item => item.Project == task.Project);
+    }
+
+    /// <summary>
+    /// 案件ごとの表示で、タスクを同じ案件の中で1つ下へ動かせるかを返す。動かさない（副作用はない）。
+    /// </summary>
+    /// <param name="task">確かめるタスク。優先順にあること。</param>
+    /// <returns>同じ案件の中に、より下のタスクがあれば true。</returns>
+    /// <exception cref="ArgumentException">優先順にないタスクのとき。</exception>
+    public bool CanMoveDownInProject(TaskItem task)
+    {
+        int index = RequireListed(task, nameof(task));
+        return items.Skip(index + 1).Any(item => item.Project == task.Project);
+    }
+
+    /// <summary>
     /// 優先順の表示で、タスクを1つ上へ動かす（行メニューの「上へ」）。
     /// </summary>
     /// <param name="task">動かすタスク。優先順にあること。</param>

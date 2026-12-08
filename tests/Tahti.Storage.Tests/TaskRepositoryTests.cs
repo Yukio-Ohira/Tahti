@@ -404,7 +404,8 @@ public sealed class TaskRepositoryTests : IDisposable
         // 着手前（0）で、並び順が NULL
         database.Execute($"INSERT INTO tasks (id, state, project, started_at, completed_at, resume_state, restore_state, sort_order) VALUES ('{Guid.NewGuid():D}', 0, NULL, NULL, NULL, NULL, NULL, NULL);");
 
-        Assert.Throws<ArgumentException>(() => repository.Load(clock));
+        // 保存データの順序の不整合は、読み込みのエラー（InvalidDataException）として拒否する（レビュー R-003）
+        Assert.Throws<InvalidDataException>(() => repository.Load(clock));
     }
 
     /// <summary>

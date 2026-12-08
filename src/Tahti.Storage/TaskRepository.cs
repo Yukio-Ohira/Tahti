@@ -107,10 +107,19 @@ public sealed class TaskRepository
     /// そのため、ここでは、現在の優先順の並びを、そのまま保存に渡す。
     /// </remarks>
     /// <param name="board">保存する一覧。</param>
+    /// <exception cref="SaveFailedException">保存に失敗したとき。保存先は、保存前の内容のまま残る。</exception>
     public void Save(TaskBoard board)
     {
         ArgumentNullException.ThrowIfNull(board);
-        Save(board.Tasks, PriorityOrder.FromItems(board.OrderedItems));
+        try
+        {
+            Save(board.Tasks, PriorityOrder.FromItems(board.OrderedItems));
+        }
+        catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
+        {
+            // 保存先への書き込みの失敗（SQLite・ファイル・アクセス権）を、保存の失敗として包む（レビュー R-001）
+            throw new SaveFailedException("一覧を保存できませんでした。", ex);
+        }
     }
 
     /// <summary>
@@ -119,11 +128,20 @@ public sealed class TaskRepository
     /// <param name="timeProvider">この後の操作で、日時を記録するときの現在時刻の取得先。</param>
     /// <returns>保存した内容の一覧。</returns>
     /// <exception cref="InvalidTaskSnapshotException">保存した値が、状態の遷移の規則に合わないとき。</exception>
-    /// <exception cref="InvalidDataException">保存したデータの形式が、想定と違うとき。</exception>
+    /// <exception cref="InvalidDataException">保存したデータの形式が、想定と違うとき。一覧の整合が取れないときを含む。</exception>
     public TaskBoard LoadBoard(TimeProvider timeProvider)
     {
         StoredTasks stored = Load(timeProvider);
-        return TaskBoard.From(stored.Tasks, stored.Order.Items, timeProvider);
+        try
+        {
+            return TaskBoard.From(stored.Tasks, stored.Order.Items, timeProvider);
+        }
+        catch (ArgumentException ex)
+        {
+            // Load の検証を通ったあとでも、一覧の整合（TaskBoard.From）で拒否されることがある。
+            // それは保存データの問題なので、読み込みのエラー（InvalidDataException）として扱う（レビュー R-003）
+            throw new InvalidDataException("保存したデータの一覧の整合が取れません。", ex);
+        }
     }
 
     /// <summary>
@@ -137,8 +155,11 @@ public sealed class TaskRepository
     {
         ArgumentNullException.ThrowIfNull(timeProvider);
 
+        // 読み込み全体を1つのトランザクションにする。版の移行は、中身の検証が通ったときだけ確定する。
+        // 検証に失敗して例外になると、移行（列の追加と版の更新）は取り消され、保存先は変わらない（要件4章、レビュー R-002）。
         using SqliteConnection connection = OpenConnection();
-        EnsureSchema(connection);
+        using SqliteTransaction transaction = connection.BeginTransaction();
+        EnsureSchema(connection, transaction);
 
         var tasks = new List<TaskItem>();
         var listed = new List<TaskItem>();
@@ -183,7 +204,18 @@ public sealed class TaskRepository
 
         // 優先順は、SQL の ORDER BY（sort_order の昇順）で決まる。ここでは並べ替えない
         PriorityOrder order = PriorityOrder.FromItems(listed);
-        EnsureOrderMatches(tasks, order);
+        try
+        {
+            EnsureOrderMatches(tasks, order);
+        }
+        catch (ArgumentException ex)
+        {
+            // 保存データの順序の不整合は、読み込みのエラーとして扱う（レビュー R-003）
+            throw new InvalidDataException("保存したデータの優先順が、タスクと食い違っています。", ex);
+        }
+
+        // ここまで例外がなければ、移行を含めて確定する。例外のときは、using により取り消される
+        transaction.Commit();
         return new StoredTasks(tasks.AsReadOnly(), order);
     }
 
@@ -218,7 +250,7 @@ public sealed class TaskRepository
     /// </list>
     /// </remarks>
     /// <exception cref="InvalidDataException">版が新しい、版の値が読み取れない、または Tahti のデータベースと判断できないとき。</exception>
-    private static void EnsureSchema(SqliteConnection connection)
+    private static void EnsureSchema(SqliteConnection connection, SqliteTransaction? outer = null)
     {
         bool hasVersionTable = TableExists(connection, "schema_info");
         if (hasVersionTable)
@@ -248,7 +280,7 @@ public sealed class TaskRepository
                 // 移行の手順は、版ごとに用意する。今は版 1 から版 2 への移行だけがある
                 if (version == 1)
                 {
-                    MigrateFromVersion1(connection);
+                    MigrateFromVersion1(connection, outer);
                     return;
                 }
 
@@ -263,8 +295,10 @@ public sealed class TaskRepository
             throw new InvalidDataException("版の記録（schema_info）がなく、ほかのテーブルがあります。Tahti のデータベースとして扱えません。");
         }
 
-        // 何もないデータベース。新しいデータベースとして初期化する。テーブルの作成と版の記録は、1つのトランザクションにする
-        using SqliteTransaction transaction = connection.BeginTransaction();
+        // 何もないデータベース。新しいデータベースとして初期化する。テーブルの作成と版の記録は、1つのトランザクションにする。
+        // 外側（読み込み全体）のトランザクションがあれば、そこに含める（同じ接続で2つ目のトランザクションは開けないため）
+        using SqliteTransaction? own = outer is null ? connection.BeginTransaction() : null;
+        SqliteTransaction transaction = outer ?? own!;
         using (SqliteCommand create = connection.CreateCommand())
         {
             create.Transaction = transaction;
@@ -295,7 +329,10 @@ public sealed class TaskRepository
             insert.ExecuteNonQuery();
         }
 
-        transaction.Commit();
+        if (outer is null)
+        {
+            transaction.Commit();
+        }
     }
 
     /// <summary>
@@ -305,9 +342,11 @@ public sealed class TaskRepository
     /// 既存の行は、本文が空、期限が NULL になる。移行は1つのトランザクションで行う。
     /// 途中で失敗すると、列は足されず、版も 1 のまま残る。
     /// </remarks>
-    private static void MigrateFromVersion1(SqliteConnection connection)
+    private static void MigrateFromVersion1(SqliteConnection connection, SqliteTransaction? outer)
     {
-        using SqliteTransaction transaction = connection.BeginTransaction();
+        // 外側のトランザクション（読み込み全体）があれば、そこに含める。無ければ、この移行だけで確定する
+        using SqliteTransaction? own = outer is null ? connection.BeginTransaction() : null;
+        SqliteTransaction transaction = outer ?? own!;
         // 列ごとに別のコマンドにしている。1つのコマンドに複数の文をまとめても実行できるが、
         // 列の追加を1つずつ読めるようにするため、分けて書く
         using (SqliteCommand addTitle = connection.CreateCommand())
@@ -332,7 +371,11 @@ public sealed class TaskRepository
             update.ExecuteNonQuery();
         }
 
-        transaction.Commit();
+        // 自分で作ったトランザクションだけ確定する。外側（読み込み全体）があれば、その確定に任せる
+        if (outer is null)
+        {
+            transaction.Commit();
+        }
     }
 
     /// <summary>
