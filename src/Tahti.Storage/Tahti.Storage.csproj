@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    タスクの保存（SQLite）を置く。画面（WPF）は参照しない。
+    保存の規則は Tahti.Core に置き、ここは、保存と読み込みだけを行う。
+    TargetFramework は、SDK 11 の既定（net11.0）にせず、net10.0-windows を明示する。
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RootNamespace>Tahti.Storage</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Tahti.Core\Tahti.Core.csproj" />
+  </ItemGroup>
+
+</Project>

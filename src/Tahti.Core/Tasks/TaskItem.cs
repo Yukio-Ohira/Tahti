@@ -28,8 +28,49 @@ public sealed class TaskItem
     {
         ArgumentNullException.ThrowIfNull(timeProvider);
         this.timeProvider = timeProvider;
+        Id = Guid.NewGuid();
         State = TaskState.NotStarted;
     }
+
+    /// <summary>
+    /// 保存した値から、タスクを作り直す。
+    /// </summary>
+    /// <param name="snapshot">保存した値。</param>
+    /// <param name="timeProvider">この後の操作で、着手日時と完了日時を記録するときの、現在時刻の取得先。</param>
+    /// <returns>保存した値と同じ内容のタスク。</returns>
+    /// <exception cref="InvalidTaskSnapshotException">保存した値が、状態の遷移の規則と矛盾するとき。</exception>
+    public static TaskItem FromSnapshot(TaskSnapshot snapshot, TimeProvider timeProvider)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(timeProvider);
+        snapshot.EnsureConsistent();
+
+        var task = new TaskItem(timeProvider)
+        {
+            Id = snapshot.Id,
+            State = snapshot.State,
+            StartedAt = snapshot.StartedAt,
+            CompletedAt = snapshot.CompletedAt,
+            ResumeState = snapshot.ResumeState,
+            RestoreState = snapshot.RestoreState,
+        };
+        task.AssignProject(snapshot.Project);
+        return task;
+    }
+
+    /// <summary>
+    /// 現在の値を、保存用の値として取り出す。
+    /// </summary>
+    /// <returns>保存する値。</returns>
+    public TaskSnapshot ToSnapshot()
+    {
+        return new TaskSnapshot(Id, State, Project, StartedAt, CompletedAt, ResumeState, RestoreState);
+    }
+
+    /// <summary>
+    /// タスクを識別する値。保存するときのキーになる。作ったときに決まり、変わらない。
+    /// </summary>
+    public Guid Id { get; private init; }
 
     /// <summary>現在の状態。</summary>
     public TaskState State { get; private set; }

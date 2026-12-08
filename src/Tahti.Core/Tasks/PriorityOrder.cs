@@ -32,6 +32,24 @@ public sealed class PriorityOrder
     public IReadOnlyList<TaskItem> Items => items.AsReadOnly();
 
     /// <summary>
+    /// 保存した順序のまま、優先順を作り直す。
+    /// </summary>
+    /// <param name="orderedItems">優先順に並んだタスク。先頭が最優先。一覧に出る状態のタスクだけで、重複がないこと。</param>
+    /// <returns>与えた順序の優先順。</returns>
+    /// <exception cref="ArgumentException">一覧に出ない状態のタスク、または、重複したタスクがあるとき。</exception>
+    public static PriorityOrder FromItems(IEnumerable<TaskItem> orderedItems)
+    {
+        ArgumentNullException.ThrowIfNull(orderedItems);
+        var order = new PriorityOrder();
+        foreach (TaskItem task in orderedItems)
+        {
+            order.AddToEnd(task);
+        }
+
+        return order;
+    }
+
+    /// <summary>
     /// タスクを優先順の末尾に加える。新しく入力したタスク（要件2.3）に使う。
     /// </summary>
     /// <param name="task">加えるタスク。一覧に出る状態であること。</param>

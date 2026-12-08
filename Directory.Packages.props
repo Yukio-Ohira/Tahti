@@ -1,14 +1,16 @@
 <Project>
   <!--
     NuGet パッケージの版を、ここで一括管理する（各 csproj には版を書かない）。
-    版は、動作確認済みの Tsumugi に合わせた。更新は、骨組みとは別の作業で行う。
+    版は、動作確認済みの Tsumugi に合わせた。更新は、機能の追加とは別の作業で行う。
   -->
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageVersion Include="Microsoft.Data.Sqlite" Version="10.0.10" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageVersion Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.12" />
     <PackageVersion Include="xunit" Version="2.9.3" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="3.1.4" />
   </ItemGroup>
