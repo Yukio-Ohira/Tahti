@@ -18,7 +18,7 @@ namespace Tahti.Storage;
 /// </para>
 /// <para>
 /// 保存するのは、タスクの識別子、状態、案件、着手日時、完了日時、再開先、復帰先、並び順。
-/// 本文、期限、秘密のメモ、下書きは、それぞれの機能を作るときに足す。足すときは、<see cref="CurrentSchemaVersion"/> を上げる。
+/// 版 2 で、本文（title）と期限（due_date）を足した。秘密のメモ、下書きは、それぞれの機能を作るときに足す。足すときは、<see cref="CurrentSchemaVersion"/> を上げる。
 /// </para>
 /// </remarks>
 public sealed class TaskRepository
@@ -26,7 +26,7 @@ public sealed class TaskRepository
     /// <summary>
     /// スキーマの版。保存する項目を足したり変えたりするときに上げる。
     /// </summary>
-    public const int CurrentSchemaVersion = 1;
+    public const int CurrentSchemaVersion = 2;
 
     private readonly string connectionString;
 
@@ -80,8 +80,8 @@ public sealed class TaskRepository
             using SqliteCommand insert = connection.CreateCommand();
             insert.Transaction = transaction;
             insert.CommandText = """
-                INSERT INTO tasks (id, state, project, started_at, completed_at, resume_state, restore_state, sort_order)
-                VALUES ($id, $state, $project, $startedAt, $completedAt, $resumeState, $restoreState, $sortOrder);
+                INSERT INTO tasks (id, state, project, started_at, completed_at, resume_state, restore_state, sort_order, title, due_date)
+                VALUES ($id, $state, $project, $startedAt, $completedAt, $resumeState, $restoreState, $sortOrder, $title, $dueDate);
                 """;
             insert.Parameters.AddWithValue("$id", task.Id.ToString("D"));
             insert.Parameters.AddWithValue("$state", (int)task.State);
@@ -91,10 +91,39 @@ public sealed class TaskRepository
             insert.Parameters.AddWithValue("$resumeState", ToValue(task.ResumeState));
             insert.Parameters.AddWithValue("$restoreState", ToValue(task.RestoreState));
             insert.Parameters.AddWithValue("$sortOrder", positions.TryGetValue(task.Id, out int position) ? position : DBNull.Value);
+            insert.Parameters.AddWithValue("$title", task.Title);
+            insert.Parameters.AddWithValue("$dueDate", task.DueDate is { } due ? due.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : DBNull.Value);
             insert.ExecuteNonQuery();
         }
 
         transaction.Commit();
+    }
+
+    /// <summary>
+    /// 一覧（<see cref="TaskBoard"/>）の内容を保存する。画面は、操作のたびに、この入口を使う。
+    /// </summary>
+    /// <remarks>
+    /// 一覧は、状態と優先順が整合した状態でしか作れない（<see cref="TaskBoard.From"/>）。
+    /// そのため、ここでは、現在の優先順の並びを、そのまま保存に渡す。
+    /// </remarks>
+    /// <param name="board">保存する一覧。</param>
+    public void Save(TaskBoard board)
+    {
+        ArgumentNullException.ThrowIfNull(board);
+        Save(board.Tasks, PriorityOrder.FromItems(board.OrderedItems));
+    }
+
+    /// <summary>
+    /// 保存した内容から、一覧（<see cref="TaskBoard"/>）を作る。保存したデータがなければ、空の一覧を返す。
+    /// </summary>
+    /// <param name="timeProvider">この後の操作で、日時を記録するときの現在時刻の取得先。</param>
+    /// <returns>保存した内容の一覧。</returns>
+    /// <exception cref="InvalidTaskSnapshotException">保存した値が、状態の遷移の規則に合わないとき。</exception>
+    /// <exception cref="InvalidDataException">保存したデータの形式が、想定と違うとき。</exception>
+    public TaskBoard LoadBoard(TimeProvider timeProvider)
+    {
+        StoredTasks stored = Load(timeProvider);
+        return TaskBoard.From(stored.Tasks, stored.Order.Items, timeProvider);
     }
 
     /// <summary>
@@ -116,7 +145,7 @@ public sealed class TaskRepository
 
         using SqliteCommand select = connection.CreateCommand();
         select.CommandText = """
-            SELECT id, state, project, started_at, completed_at, resume_state, restore_state, sort_order
+            SELECT id, state, project, started_at, completed_at, resume_state, restore_state, sort_order, title, due_date
             FROM tasks
             ORDER BY sort_order IS NULL, sort_order, id;
             """;
@@ -133,7 +162,9 @@ public sealed class TaskRepository
                     ReadTime(reader, 3, "started_at"),
                     ReadTime(reader, 4, "completed_at"),
                     ReadState(reader, 5, "resume_state"),
-                    ReadState(reader, 6, "restore_state"));
+                    ReadState(reader, 6, "restore_state"),
+                    ReadText(reader, 8, "title") ?? string.Empty,
+                    ReadDate(reader, 9, "due_date"));
                 task = TaskItem.FromSnapshot(snapshot, timeProvider);
             }
             catch (FormatException ex)
@@ -214,6 +245,13 @@ public sealed class TaskRepository
 
             if (version < CurrentSchemaVersion)
             {
+                // 移行の手順は、版ごとに用意する。今は版 1 から版 2 への移行だけがある
+                if (version == 1)
+                {
+                    MigrateFromVersion1(connection);
+                    return;
+                }
+
                 throw new InvalidDataException($"保存したデータの版（{version}）が、このアプリが扱える版（{CurrentSchemaVersion}）より古く、移行の手順がありません。");
             }
 
@@ -241,7 +279,9 @@ public sealed class TaskRepository
                     completed_at TEXT NULL,
                     resume_state INTEGER NULL,
                     restore_state INTEGER NULL,
-                    sort_order INTEGER NULL
+                    sort_order INTEGER NULL,
+                    title TEXT NOT NULL DEFAULT '',
+                    due_date TEXT NULL
                 );
                 """;
             create.ExecuteNonQuery();
@@ -253,6 +293,43 @@ public sealed class TaskRepository
             insert.CommandText = "INSERT INTO schema_info (version) VALUES ($version);";
             insert.Parameters.AddWithValue("$version", CurrentSchemaVersion);
             insert.ExecuteNonQuery();
+        }
+
+        transaction.Commit();
+    }
+
+    /// <summary>
+    /// 版 1 のデータベースを、版 2 へ移行する。本文（title）と期限（due_date）の列を足す。
+    /// </summary>
+    /// <remarks>
+    /// 既存の行は、本文が空、期限が NULL になる。移行は1つのトランザクションで行う。
+    /// 途中で失敗すると、列は足されず、版も 1 のまま残る。
+    /// </remarks>
+    private static void MigrateFromVersion1(SqliteConnection connection)
+    {
+        using SqliteTransaction transaction = connection.BeginTransaction();
+        // 列ごとに別のコマンドにしている。1つのコマンドに複数の文をまとめても実行できるが、
+        // 列の追加を1つずつ読めるようにするため、分けて書く
+        using (SqliteCommand addTitle = connection.CreateCommand())
+        {
+            addTitle.Transaction = transaction;
+            addTitle.CommandText = "ALTER TABLE tasks ADD COLUMN title TEXT NOT NULL DEFAULT '';";
+            addTitle.ExecuteNonQuery();
+        }
+
+        using (SqliteCommand addDueDate = connection.CreateCommand())
+        {
+            addDueDate.Transaction = transaction;
+            addDueDate.CommandText = "ALTER TABLE tasks ADD COLUMN due_date TEXT NULL;";
+            addDueDate.ExecuteNonQuery();
+        }
+
+        using (SqliteCommand update = connection.CreateCommand())
+        {
+            update.Transaction = transaction;
+            update.CommandText = "UPDATE schema_info SET version = $version;";
+            update.Parameters.AddWithValue("$version", CurrentSchemaVersion);
+            update.ExecuteNonQuery();
         }
 
         transaction.Commit();
@@ -407,6 +484,19 @@ public sealed class TaskRepository
         }
 
         return state;
+    }
+
+    /// <summary>
+    /// 列の値を、日付（期限）として読む。NULL なら null。
+    /// </summary>
+    /// <exception cref="InvalidDataException">文字列でないとき。</exception>
+    /// <exception cref="FormatException">日付の形式（yyyy-MM-dd）でないとき。</exception>
+    private static DateOnly? ReadDate(SqliteDataReader reader, int ordinal, string column)
+    {
+        string? text = ReadText(reader, ordinal, column);
+        return text is null
+            ? null
+            : DateOnly.ParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture);
     }
 
     /// <summary>

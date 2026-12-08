@@ -53,6 +53,8 @@ public sealed class TaskItem
             CompletedAt = snapshot.CompletedAt,
             ResumeState = snapshot.ResumeState,
             RestoreState = snapshot.RestoreState,
+            Title = snapshot.Title,
+            DueDate = snapshot.DueDate,
         };
         task.AssignProject(snapshot.Project);
         return task;
@@ -64,7 +66,7 @@ public sealed class TaskItem
     /// <returns>保存する値。</returns>
     public TaskSnapshot ToSnapshot()
     {
-        return new TaskSnapshot(Id, State, Project, StartedAt, CompletedAt, ResumeState, RestoreState);
+        return new TaskSnapshot(Id, State, Project, StartedAt, CompletedAt, ResumeState, RestoreState, Title, DueDate);
     }
 
     /// <summary>
@@ -100,6 +102,42 @@ public sealed class TaskItem
     /// 案件名。null は未分類。案件は入力時に指定せず、後から割り当てる（要件2.3）。
     /// </summary>
     public string? Project { get; private set; }
+
+    /// <summary>
+    /// 本文。入力で必ず指定する（要件2.3）。作り方によっては空のままのタスクがある（<see cref="TaskBoard"/> は空を拒否する）。
+    /// </summary>
+    public string Title { get; private set; } = string.Empty;
+
+    /// <summary>
+    /// 期限。任意入力で、設定していないときは null（要件2.3）。通知はしない。
+    /// </summary>
+    public DateOnly? DueDate { get; private set; }
+
+    /// <summary>
+    /// 本文を変える。前後の空白を取り除く。空になる変更は拒否する。
+    /// </summary>
+    /// <param name="title">新しい本文。</param>
+    /// <exception cref="ArgumentException">前後の空白を除くと空になるとき。</exception>
+    public void ChangeTitle(string title)
+    {
+        ArgumentNullException.ThrowIfNull(title);
+        string trimmed = title.Trim();
+        if (trimmed.Length == 0)
+        {
+            throw new ArgumentException("本文は空にできません。", nameof(title));
+        }
+
+        Title = trimmed;
+    }
+
+    /// <summary>
+    /// 期限を設定する、または解除する（null）。状態は変えず、優先順の位置も変えない（要件2.3）。
+    /// </summary>
+    /// <param name="dueDate">期限。解除するなら null。</param>
+    public void SetDueDate(DateOnly? dueDate)
+    {
+        DueDate = dueDate;
+    }
 
     /// <summary>
     /// 案件を割り当てる、または変える。優先順での位置は変えない（要件2.3）。

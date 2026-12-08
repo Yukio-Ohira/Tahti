@@ -429,7 +429,7 @@ public sealed class TaskRepositoryTests : IDisposable
     [Fact]
     public void 新しい版のデータベースは_拒否してもテーブルの構成が変わらない()
     {
-        database.Execute("CREATE TABLE schema_info (version INTEGER NOT NULL); INSERT INTO schema_info VALUES (2); CREATE TABLE future_tasks (x TEXT);");
+        database.Execute($"CREATE TABLE schema_info (version INTEGER NOT NULL); INSERT INTO schema_info VALUES ({TaskRepository.CurrentSchemaVersion + 1}); CREATE TABLE future_tasks (x TEXT);");
         string before = database.ScalarText("SELECT group_concat(name) FROM (SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name);");
         var repository = new TaskRepository(database.FilePath);
 
@@ -502,6 +502,86 @@ public sealed class TaskRepositoryTests : IDisposable
         database.Execute("INSERT INTO schema_info VALUES (1);");
 
         Assert.Throws<InvalidDataException>(() => repository.Load(clock));
+    }
+
+    /// <summary>
+    /// 一覧（TaskBoard）を保存し、読み込み直した一覧を操作して、また保存できることを確かめる。
+    /// 画面が使う流れ（起動で読み込み、操作し、保存する）の確認。読み込んだ一覧は、表示した行のどれにも操作できる。
+    /// </summary>
+    [Fact]
+    public void 一覧を保存して読み込み直し_操作して_また保存できる()
+    {
+        var repository = new TaskRepository(database.FilePath);
+        var board = new TaskBoard(clock);
+        TaskItem first = board.AddTask("見積書の金額を最終確認する", "案件A");
+        board.AddTask("経費精算を出す");
+        board.SetDueDate(first, new DateOnly(2026, 12, 1));
+        board.Start(first);
+        repository.Save(board);
+
+        // 再起動: 新しい TaskRepository で、保存した内容だけから一覧を作る
+        TaskBoard reloaded = new TaskRepository(database.FilePath).LoadBoard(clock);
+        Assert.Equal<string>(["見積書の金額を最終確認する", "経費精算を出す"], reloaded.OrderedItems.Select(task => task.Title));
+        Assert.Equal(new DateOnly(2026, 12, 1), reloaded.OrderedItems[0].DueDate);
+        Assert.Equal(TaskState.InProgress, reloaded.OrderedItems[0].State);
+
+        // 読み込んだ一覧の、表示した行のどれにも操作できる（全タスクと優先順が、同じインスタンスであること）
+        foreach (TaskItem row in reloaded.OrderedItems.ToList())
+        {
+            reloaded.AssignProject(row, "案件B");
+        }
+
+        reloaded.AdvanceNext(reloaded.OrderedItems[0]);
+        reloaded.AdvanceNext(reloaded.OrderedItems[0]);
+        new TaskRepository(database.FilePath).Save(reloaded);
+
+        TaskBoard again = new TaskRepository(database.FilePath).LoadBoard(clock);
+        Assert.Single(again.OrderedItems);
+        Assert.Equal("経費精算を出す", again.OrderedItems[0].Title);
+        Assert.Equal("案件B", again.OrderedItems[0].Project);
+        Assert.Equal(TaskState.InProgress, again.OrderedItems[0].State);
+        Assert.Single(again.Tasks, task => task.State == TaskState.Completed);
+    }
+
+    /// <summary>
+    /// 読み込んだ一覧が、その後の操作で日時を記録するとき、渡した時刻の取得先を使うことを確かめる。
+    /// 本番では現在時刻、テストでは固定した時刻を渡す。読み込みで、時刻の取得先が別のものに替わってはならない。
+    /// 読み込んだタスクへの着手と、読み込んだあとに新しく入力したタスクへの着手の、どちらも確かめる。
+    /// 前者はタスクが持つ時刻の取得先、後者は一覧が持つ時刻の取得先を使う。
+    /// </summary>
+    [Fact]
+    public void 読み込んだ一覧は_渡した時刻の取得先で日時を記録する()
+    {
+        var repository = new TaskRepository(database.FilePath);
+        var board = new TaskBoard(clock);
+        board.AddTask("見積書の金額を最終確認する");
+        repository.Save(board);
+
+        // 保存したときと違う時刻を渡して読み込む
+        var later = new TestClock(new DateTimeOffset(2026, 12, 9, 10, 0, 0, TimeSpan.FromHours(9)));
+        TaskBoard reloaded = repository.LoadBoard(later);
+
+        // 読み込んだタスクへの着手: タスクが持つ時刻の取得先
+        TaskItem loaded = reloaded.OrderedItems[0];
+        reloaded.Start(loaded);
+        Assert.Equal(later.GetUtcNow(), loaded.StartedAt);
+
+        // 読み込んだあとに入力した新しいタスクへの着手: 一覧が持つ時刻の取得先
+        TaskItem added = reloaded.AddTask("経費精算を出す");
+        reloaded.Start(added);
+        Assert.Equal(later.GetUtcNow(), added.StartedAt);
+    }
+
+    /// <summary>
+    /// 空のデータベースから、空の一覧を作れることを確かめる（初回の起動）。
+    /// </summary>
+    [Fact]
+    public void 保存したデータがなければ_空の一覧が作られる()
+    {
+        TaskBoard board = new TaskRepository(database.FilePath).LoadBoard(clock);
+
+        Assert.Empty(board.Tasks);
+        Assert.Empty(board.OrderedItems);
     }
 
     /// <summary>

@@ -14,6 +14,8 @@ namespace Tahti.Core.Tasks;
 /// <param name="CompletedAt">完了した日時。</param>
 /// <param name="ResumeState">保留から再開したときに戻る状態。</param>
 /// <param name="RestoreState">履歴から一覧へ戻したときに戻る状態。</param>
+/// <param name="Title">本文。空でもよい（v1 のデータから移行したタスクは空になる）。</param>
+/// <param name="DueDate">期限。設定していないときは null。</param>
 public sealed record TaskSnapshot(
     Guid Id,
     TaskState State,
@@ -21,7 +23,9 @@ public sealed record TaskSnapshot(
     DateTimeOffset? StartedAt,
     DateTimeOffset? CompletedAt,
     TaskState? ResumeState,
-    TaskState? RestoreState)
+    TaskState? RestoreState,
+    string Title = "",
+    DateOnly? DueDate = null)
 {
     /// <summary>
     /// 値の組み合わせが、状態の遷移の規則に合っていることを確かめる。
