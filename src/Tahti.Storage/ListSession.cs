@@ -115,6 +115,101 @@ public sealed class ListSession
     public void MoveDownInProject(Guid id) => Apply(board => board.MoveDownInProject(Find(board, id)));
 
     /// <summary>
+    /// 詳細の「完了」を行い、保存する。着手前は、着手中を経ずに直接完了にする（着手日時は空のまま）。
+    /// 着手中は完了にし、着手日時は残す。完了したタスクは一覧から外れる（要件3章）。
+    /// </summary>
+    /// <remarks>
+    /// 一覧の行の次の操作（<see cref="AdvanceNext"/>）とは違い、状態によらず完了する。着手前から直接完了する操作は、詳細から行うと決めている（要件8章）。
+    /// 保留からは直接完了できないため、<see cref="InvalidTaskTransitionException"/> になる。
+    /// </remarks>
+    /// <param name="id">タスクの識別子。</param>
+    /// <exception cref="InvalidTaskTransitionException">保留など、直接完了できない状態のとき。</exception>
+    /// <exception cref="SaveFailedException">保存に失敗したとき。一覧は操作前のまま残る。</exception>
+    public void CompleteDirectly(Guid id)
+    {
+        Apply(board =>
+        {
+            board.Complete(Find(board, id));
+            return true;
+        });
+    }
+
+    /// <summary>
+    /// 詳細の「保留」を行い、保存する。優先順の位置は変えない（要件3章）。
+    /// </summary>
+    /// <param name="id">タスクの識別子。</param>
+    /// <exception cref="InvalidTaskTransitionException">保留にできない状態のとき（規則は <see cref="DetailActionRule"/>）。</exception>
+    /// <exception cref="SaveFailedException">保存に失敗したとき。一覧は操作前のまま残る。</exception>
+    public void Hold(Guid id)
+    {
+        Apply(board =>
+        {
+            board.Hold(Find(board, id));
+            return true;
+        });
+    }
+
+    /// <summary>
+    /// 詳細の「再開」を行い、保存する。保留にする前の状態（着手前または着手中）に戻る。
+    /// </summary>
+    /// <param name="id">タスクの識別子。</param>
+    /// <exception cref="InvalidTaskTransitionException">保留でないとき。</exception>
+    /// <exception cref="SaveFailedException">保存に失敗したとき。一覧は操作前のまま残る。</exception>
+    public void Resume(Guid id)
+    {
+        Apply(board =>
+        {
+            board.Resume(Find(board, id));
+            return true;
+        });
+    }
+
+    /// <summary>
+    /// 詳細の「中止」を行い、優先順から外して保存する（要件3章）。
+    /// </summary>
+    /// <param name="id">タスクの識別子。</param>
+    /// <exception cref="InvalidTaskTransitionException">中止にできない状態のとき。</exception>
+    /// <exception cref="SaveFailedException">保存に失敗したとき。一覧は操作前のまま残る。</exception>
+    public void Cancel(Guid id)
+    {
+        Apply(board =>
+        {
+            board.Cancel(Find(board, id));
+            return true;
+        });
+    }
+
+    /// <summary>
+    /// 詳細で案件を割り当て（または変え）、保存する。優先順の位置は変えない（要件2.3）。
+    /// </summary>
+    /// <param name="id">タスクの識別子。</param>
+    /// <param name="project">案件名。空白だけ、または null は未分類になる。</param>
+    /// <exception cref="SaveFailedException">保存に失敗したとき。一覧は操作前のまま残る。</exception>
+    public void AssignProject(Guid id, string? project)
+    {
+        Apply(board =>
+        {
+            board.AssignProject(Find(board, id), project);
+            return true;
+        });
+    }
+
+    /// <summary>
+    /// 詳細で期限を設定する、または解除（null）して、保存する（要件2.3）。
+    /// </summary>
+    /// <param name="id">タスクの識別子。</param>
+    /// <param name="dueDate">期限。解除するなら null。</param>
+    /// <exception cref="SaveFailedException">保存に失敗したとき。一覧は操作前のまま残る。</exception>
+    public void SetDueDate(Guid id, DateOnly? dueDate)
+    {
+        Apply(board =>
+        {
+            board.SetDueDate(Find(board, id), dueDate);
+            return true;
+        });
+    }
+
+    /// <summary>
     /// 操作を、一覧の複製に行い、保存に成功したときだけ、複製を表示する一覧にする。
     /// </summary>
     /// <remarks>

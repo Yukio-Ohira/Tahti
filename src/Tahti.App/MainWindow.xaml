@@ -55,6 +55,8 @@
                     BorderBrush="{StaticResource RowBorderBrush}"
                     BorderThickness="1"
                     CornerRadius="12">
+                <!-- 縦に2段。上段は今の行、下段は行の詳細（展開したときだけ出す。要件2.2、2.3） -->
+                <StackPanel>
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
@@ -63,8 +65,12 @@
 
                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,6,0,6">
                         <!-- 本文は全文を折り返す。省略しない（要件2.2、レビュー R-004）。行の高さは本文に合わせて伸びる -->
+                        <!-- 本文をタップすると、その行の詳細を開く（閉じる）。Tag に識別子を入れる -->
                         <TextBlock Text="{Binding Title}"
                                    TextWrapping="Wrap"
+                                   Cursor="Hand"
+                                   Tag="{Binding Id}"
+                                   MouseLeftButtonUp="OnRowToggleClick"
                                    Foreground="{StaticResource InkBrush}" />
                         <DockPanel Margin="0,4,0,0" Height="20">
                             <Border DockPanel.Dock="Left"
@@ -118,6 +124,66 @@
                                 Click="OnMenuClick" />
                     </StackPanel>
                 </Grid>
+
+                <!--
+                  行の詳細（行の中で展開する。要件8章の決定）。本文をタップすると開く。
+                  中身は、Core の DetailView の値。操作は MainWindow のハンドラーが、窓口（ListSession）を呼ぶ。
+                -->
+                <StackPanel x:Name="DetailPanel"
+                            Margin="0,4,0,8"
+                            Visibility="{Binding DetailVisibility}">
+                    <Separator Margin="0,0,0,6" Background="#EAE3D8" />
+
+                    <!-- 状態を変える操作（保留・再開・中止・直接完了）。できる操作だけを出す -->
+                    <WrapPanel Margin="0,0,0,6">
+                        <Button Content="再開" Style="{StaticResource SoftButton}" Margin="0,0,6,0"
+                                Visibility="{Binding CanResume, Converter={StaticResource BoolToVisibility}}"
+                                Tag="{Binding Id}" Click="OnResumeClick" />
+                        <Button Content="保留" Style="{StaticResource SoftButton}" Margin="0,0,6,0"
+                                Visibility="{Binding CanHold, Converter={StaticResource BoolToVisibility}}"
+                                Tag="{Binding Id}" Click="OnHoldClick" />
+                        <Button Content="完了" Style="{StaticResource SoftButton}" Margin="0,0,6,0"
+                                Visibility="{Binding CanComplete, Converter={StaticResource BoolToVisibility}}"
+                                Tag="{Binding Id}" Click="OnCompleteClick" />
+                        <Button Content="中止" Style="{StaticResource SoftButton}" Margin="0,0,6,0"
+                                Visibility="{Binding CanCancel, Converter={StaticResource BoolToVisibility}}"
+                                Tag="{Binding Id}" Click="OnCancelClick" />
+                    </WrapPanel>
+
+                    <!-- 案件の選択（既存の案件から選ぶ。新しい名前は下の欄に入力する） -->
+                    <DockPanel Margin="0,0,0,6">
+                        <TextBlock Text="案件" FontSize="12" VerticalAlignment="Center"
+                                   Foreground="{StaticResource MutedBrush}" Margin="0,0,8,0" DockPanel.Dock="Left" />
+                        <!--
+                          案件。既存の案件から選ぶか、新しい名前を入力する（要件2.3）。
+                          選んだとき、または入力を確定（Enter）したとき、欄から離れたときに保存する（レビュー R-003）。
+                          空や空白だけは未分類になる。
+                        -->
+                        <ComboBox ItemsSource="{Binding ProjectChoices}"
+                                  Text="{Binding ProjectText, Mode=OneWay}"
+                                  IsEditable="True"
+                                  Tag="{Binding Id}"
+                                  Name="ProjectBox"
+                                  FontSize="13"
+                                  KeyDown="OnProjectKeyDown"
+                                  LostFocus="OnProjectLostFocus"
+                                  PreviewTextInput="OnProjectTextInput"
+                                  DropDownOpened="OnProjectDropDownOpened"
+                                  SelectionChanged="OnProjectSelectionChanged" />
+                    </DockPanel>
+
+                    <!-- 期限（任意入力。空にすると期限なし）。yyyy-MM-dd で入力する -->
+                    <DockPanel>
+                        <TextBlock Text="期限" FontSize="12" VerticalAlignment="Center"
+                                   Foreground="{StaticResource MutedBrush}" Margin="0,0,8,0" DockPanel.Dock="Left" />
+                        <TextBox Text="{Binding DueInput, Mode=OneWay}"
+                                 Tag="{Binding Id}"
+                                 Name="DueBox"
+                                 FontSize="13"
+                                 LostFocus="OnDueLostFocus" />
+                    </DockPanel>
+                </StackPanel>
+            </StackPanel>
             </Border>
         </DataTemplate>
 
