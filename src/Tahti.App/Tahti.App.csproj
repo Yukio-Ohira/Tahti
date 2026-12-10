@@ -8,9 +8,20 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
+    <!-- タスクトレイのアイコン（NotifyIcon）と、ディスプレイの作業領域（Screen）のために、WinForms を併用する -->
+    <UseWindowsForms>true</UseWindowsForms>
     <RootNamespace>Tahti.App</RootNamespace>
     <AssemblyName>Tahti</AssemblyName>
   </PropertyGroup>
+
+  <!--
+    WPF と WinForms を併用すると、暗黙の using によって、Button、MessageBox などの名前が両方に存在して曖昧になる。
+    WinForms 側の暗黙の using を外し、使うファイルで別名（Forms、Drawing）を付けて参照する。
+  -->
+  <ItemGroup>
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Tahti.Core\Tahti.Core.csproj" />

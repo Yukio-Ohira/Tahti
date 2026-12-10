@@ -35,4 +35,18 @@ public static class DatabasePath
         string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         return Path.Combine(localAppData, "Tahti", "tasks.db");
     }
+
+    /// <summary>
+    /// 小窓の位置と大きさを保存するファイルのパスを返す。保存先（tasks.db）と同じフォルダーに置く。
+    /// </summary>
+    /// <remarks>
+    /// 環境変数で保存先を変えたときは、位置のファイルも、その場所に移る。確認用の画面の位置が、通常の利用の位置を書き換えないためである。
+    /// </remarks>
+    /// <param name="databasePath">保存先のファイルのパス（<see cref="Resolve"/> の結果）。</param>
+    /// <returns>位置と大きさのファイルの絶対パス。</returns>
+    public static string PlacementFile(string databasePath)
+    {
+        string directory = Path.GetDirectoryName(databasePath) ?? ".";
+        return Path.Combine(directory, "window.json");
+    }
 }

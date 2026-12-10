@@ -8,7 +8,7 @@ Tahtiは、個人のタスクを管理するWindows 11向けのデスクトッ�
 
 ## 現在の状態
 
-要件は決まり、タスクの状態の遷移、優先順の並び順、SQLiteへの保存の規則を実装した段階である。画面は、小窓が開くだけで、一覧や操作は、まだ実装していない。実行基盤は、C#（.NET 10 LTS）のWPFに決定している（[docs/requirements.md](docs/requirements.md) の9章）。
+要件は決まり、タスクの状態の遷移、優先順の並び順、SQLiteへの保存の規則を実装した。画面は、一覧、入力、行の詳細（保留・再開・中止・案件・期限）、「上へ」「下へ」による並び替え、タスクトレイへの常駐、×ボタンで隠す動作、位置と大きさの保存まで実装した。履歴、秘密のメモ、ドラッグによる並び替え、ショートカットキーは、まだ実装していない。実行基盤は、C#（.NET 10 LTS）のWPFに決定している（[docs/requirements.md](docs/requirements.md) の9章）。
 
 開発に使うSDKは、SDK 11である。SDK 10は入れない。プロジェクトのTargetFrameworkには `net10.0-windows` を明示する（SDK 11のWPFテンプレートの既定は `net11.0-windows` なので、そのままにしない）。`dotnet new` で作ったプロジェクトは、必ずTargetFrameworkを書き換える。
 
@@ -16,9 +16,9 @@ Tahtiは、個人のタスクを管理するWindows 11向けのデスクトッ�
 
 | フォルダー | 内容 |
 | --- | --- |
-| `src/Tahti.Core` | 画面に依存しないロジック（状態、遷移、並び順、案件ごとの表示の規則）。WPFを参照しない |
-| `src/Tahti.Storage` | タスクのSQLiteへの保存と読み込み。保存の規則（整合性の確認）は `Tahti.Core` に置き、ここは書き込みと読み込みを行う。画面の操作の窓口（`ListSession`。操作を一覧の複製に行い、保存に成功したときだけ採用する）も置く。画面なしでテストするため。WPFを参照しない |
-| `src/Tahti.App` | WPFの本体。起動と画面だけを持ち、業務の規則は `Tahti.Core` に置く |
+| `src/Tahti.Core` | 画面に依存しないロジック（状態、遷移、並び順、案件ごとの表示の規則、小窓の位置と大きさの規則）。WPFを参照しない |
+| `src/Tahti.Storage` | タスクのSQLiteへの保存と読み込み。保存の規則（整合性の確認）は `Tahti.Core` に置き、ここは書き込みと読み込みを行う。画面の操作の窓口（`ListSession`。操作を一覧の複製に行い、保存に成功したときだけ採用する）と、小窓の位置と大きさの保存（`WindowPlacementStore`。`window.json`）も置く。画面なしでテストするため。WPFを参照しない |
+| `src/Tahti.App` | WPFの本体。起動と画面だけを持ち、業務の規則は `Tahti.Core` に置く。`Shell/` に、タスクトレイ、同時起動の防止、小窓の位置の復元と保存、ディスプレイの作業領域の取得を置く |
 | `tests/Tahti.Core.Tests` | `Tahti.Core` のテスト（xUnit）。規則を足すときは、テストも一緒に足す |
 | `tests/Tahti.Storage.Tests` | `Tahti.Storage` のテスト（xUnit）。実際のSQLiteのファイルを一時フォルダーに作って確かめる |
 

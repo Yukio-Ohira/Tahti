@@ -4,8 +4,7 @@
         Title="Tahti"
         Width="400"
         Height="720"
-        MinWidth="300"
-        MinHeight="300"
+        WindowStartupLocation="Manual"
         ResizeMode="CanResize"
         Topmost="False"
         Background="#FBF8F3"
@@ -14,6 +13,8 @@
     <!--
       小窓（一覧の画面）。色と寸法は、mocks/claude/styles.css の値に合わせる（モックで確定した案 A1・B1・C2）。
       ResizeMode は CanResize で、端のドラッグで大きさを変えられる（要件2.1）。Topmost は False で、常に最前面にしない。
+      位置と大きさは、開くときに WindowPlacementService が決める（前回の値、または既定の値。規則は Tahti.Core の WindowPlacementRule）。
+      Width と Height は、その前の仮の値で、最小の大きさ（MinWidth、MinHeight）も、同じ規則の値を、コードで設定する。
       並び、件数、次の操作、期限の文字は、Tahti.Core の ListScreenModel が作る。この画面は表示と操作の呼び出しだけを行う。
     -->
     <Window.Resources>

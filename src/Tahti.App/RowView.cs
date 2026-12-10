@@ -62,6 +62,31 @@ public sealed class RowView : INotifyPropertyChanged
     }
 
     /// <summary>
+    /// 日付が変わったときに、表示だけを更新する。入力欄の値（案件、期限の入力）には、通知を出さない。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 日付で変わる表示は、期限の文字（今日と同じ年かで書式が変わる）だけである。案件名や期限の入力欄の値は、日付に依存しない。
+    /// <see cref="Update"/> は、入力欄の値にも通知を出して、保存済みの値へ戻す（保存に失敗したときに、入力を戻すための動作）。
+    /// 日付の変化で同じ通知を出すと、入力途中の文字が、保存済みの値に上書きされて消える（レビュー R-001）。
+    /// </para>
+    /// <para>
+    /// 並びと行の数は、日付で変わらないため、一覧は作り直さない。
+    /// </para>
+    /// </remarks>
+    /// <param name="newRow">差し替える行の値（新しい日付で作ったもの）。</param>
+    /// <param name="newDetail">差し替える詳細の値。展開していないなら null。</param>
+    public void UpdateForNewDay(ListRow newRow, DetailView? newDetail)
+    {
+        ArgumentNullException.ThrowIfNull(newRow);
+        row = newRow;
+        detail = newDetail;
+
+        // 期限の文字だけを通知する。詳細の値（detail）は差し替えるが、入力欄が読むプロパティ（案件、期限の入力）には通知しない
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(DueText)));
+    }
+
+    /// <summary>
     /// 通知の対象になるプロパティ名。値が変わり得るものを並べる。
     /// </summary>
     private static readonly string[] ChangedPropertyNames =

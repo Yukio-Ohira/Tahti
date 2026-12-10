@@ -1,6 +1,11 @@
 <Application x:Class="Tahti.App.App"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             ShutdownMode="OnExplicitShutdown">
+    <!--
+      ShutdownMode は OnExplicitShutdown にする。×ボタンは小窓を隠すだけで（要件2.1）、
+      最後の窓が閉じても、アプリを終了しない。終了は、タスクトレイのメニューの「終了」から、Shutdown を呼んで行う。
+    -->
     <Application.Resources>
     </Application.Resources>
 </Application>

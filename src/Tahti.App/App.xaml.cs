@@ -1,30 +1,51 @@
 using System.IO;
 using System.Windows;
+using Tahti.App.Shell;
 using Tahti.Core.Tasks;
 using Tahti.Storage;
 
 namespace Tahti.App;
 
 /// <summary>
-/// アプリケーションの入口。保存先を読み込み、一覧の小窓を開く。
+/// アプリケーションの入口。保存先を読み込み、一覧の小窓とタスクトレイのアイコンを出す。
 /// </summary>
 /// <remarks>
+/// <para>
 /// 読み込みに失敗したときは、保存先に何も書かずに、理由を画面に出して終了する（上書きしないため）。
+/// </para>
+/// <para>
+/// ×ボタンは小窓を隠すだけで、アプリはタスクトレイに残る（要件2.1）。終了は、トレイのメニューの「終了」から行う。
+/// 同じ保存先を使うアプリは、同時に1つしか動かさない。2つ目を起動したときは、動いているほうの小窓を前面に出して、2つ目は終了する。
+/// </para>
 /// </remarks>
-public partial class App : Application
+public partial class App : Application, IDisposable
 {
+    private SingleInstance? singleInstance;
+    private TrayIconService? tray;
+    private MainWindow? window;
+
     /// <summary>
-    /// 起動時の処理。保存先を読み込み、失敗したら理由を出して終了する。
+    /// 起動時の処理。同時起動を確かめ、保存先を読み込み、失敗したら理由を出して終了する。
     /// </summary>
     /// <param name="e">起動の引数。</param>
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
 
+        string databasePath = DatabasePath.Resolve();
+
+        // すでに動いているアプリがあるときは、その小窓を前面に出す合図を送って、自分は終了する
+        singleInstance = SingleInstance.TryAcquire(databasePath);
+        if (singleInstance is null)
+        {
+            Shutdown(0);
+            return;
+        }
+
         ListSession session;
         try
         {
-            session = new ListSession(DatabasePath.Resolve(), TimeProvider.System, TimeZoneInfo.Local);
+            session = new ListSession(databasePath, TimeProvider.System, TimeZoneInfo.Local);
         }
         catch (Exception ex) when (IsStartupFailure(ex))
         {
@@ -38,9 +59,57 @@ public partial class App : Application
             return;
         }
 
-        var window = new MainWindow(session);
+        var placementStore = new WindowPlacementStore(DatabasePath.PlacementFile(databasePath));
+        window = new MainWindow(session, placementStore);
         MainWindow = window;
         window.Show();
+
+        // 小窓を出せたあとに、トレイのアイコンを出す。左クリックと「開く」で小窓を前面に出し、「終了」でアプリを終える
+        tray = new TrayIconService(window.ShowFromTray, ExitApplication);
+
+        // 2つ目の起動からの合図は、別のスレッドで届く。小窓の操作は、画面のスレッドへ渡す
+        singleInstance.StartListening(() => Dispatcher.BeginInvoke(window.ShowFromTray));
+    }
+
+    /// <summary>
+    /// Windows のサインアウトやシャットダウンのとき。小窓を隠すだけの動作で、終了を妨げないように、終了の準備をする。
+    /// </summary>
+    /// <param name="e">終了の情報。</param>
+    protected override void OnSessionEnding(SessionEndingCancelEventArgs e)
+    {
+        window?.PrepareToExit();
+        base.OnSessionEnding(e);
+    }
+
+    /// <summary>
+    /// 終了のとき、タスクトレイのアイコンを消し、同時起動の目印を手放す。アイコンを消さないと、終了後もトレイに残ることがある。
+    /// </summary>
+    /// <param name="e">終了の情報。</param>
+    protected override void OnExit(ExitEventArgs e)
+    {
+        Dispose();
+        base.OnExit(e);
+    }
+
+    /// <summary>
+    /// タスクトレイのアイコンと、同時起動の目印を手放す。何度呼んでもよい。
+    /// </summary>
+    public void Dispose()
+    {
+        tray?.Dispose();
+        tray = null;
+        singleInstance?.Dispose();
+        singleInstance = null;
+        GC.SuppressFinalize(this);
+    }
+
+    /// <summary>
+    /// アプリを終了する（トレイのメニューの「終了」）。小窓の位置を保存してから、閉じる。
+    /// </summary>
+    private void ExitApplication()
+    {
+        window?.PrepareToExit();
+        Shutdown();
     }
 
     /// <summary>

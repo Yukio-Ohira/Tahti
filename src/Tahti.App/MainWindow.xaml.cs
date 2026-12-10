@@ -1,7 +1,9 @@
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
+using Tahti.App.Shell;
 using Tahti.Core.Tasks;
 using Tahti.Storage;
 
@@ -11,14 +13,24 @@ namespace Tahti.App;
 /// 小窓（一覧の画面）。
 /// </summary>
 /// <remarks>
+/// <para>
 /// この画面は、表示と操作の呼び出しだけを行う。並び、件数、次の操作、期限の文字は <see cref="ListScreenModel"/> が作る。
 /// 操作は <see cref="ListSession"/> を通し、操作のたびに保存する。
+/// </para>
+/// <para>
+/// ×ボタンは小窓を隠すだけにする（要件2.1）。小窓を閉じるのは、アプリを終了するときだけで、
+/// そのときは <see cref="PrepareToExit"/> を先に呼ぶ。
+/// </para>
 /// </remarks>
 public partial class MainWindow : Window
 {
     private readonly ListSession session;
+    private readonly WindowPlacementService placement;
     private readonly DispatcherTimer dayTimer;
     private DateOnly lastDay;
+
+    // アプリを終了するとき true。×ボタンで隠す動作を止め、小窓を実際に閉じる
+    private bool exiting;
 
     // 詳細を展開している行の識別子。描き直しをまたいで保つ（要件8章: 行の中で展開する）
     private readonly HashSet<Guid> expandedIds = new();
@@ -28,17 +40,84 @@ public partial class MainWindow : Window
     /// 小窓を作り、一覧を表示する。
     /// </summary>
     /// <param name="session">一覧の窓口（読み込み済み）。</param>
-    public MainWindow(ListSession session)
+    /// <param name="placementStore">小窓の位置と大きさの保存先。</param>
+    public MainWindow(ListSession session, WindowPlacementStore placementStore)
     {
         this.session = session;
+        placement = new WindowPlacementService(this, placementStore);
         InitializeComponent();
+
+        // 拡大率が確定したあと、表示される前に、前回の位置と大きさを復元する（収まらないときは既定の位置と大きさ）
+        SourceInitialized += (_, _) => placement.Restore();
+
         Refresh();
 
-        // 日付の切り替わり（週をまたぐ、深夜の0時など）を検出して描き直す（レビュー R-006）
+        // 日付の切り替わり（週をまたぐ、深夜の0時など）を検出して描き直す（レビュー R-006）。
+        // 隠れている間も動かす。隠れている間に日付が変わっても、前面に出したときに、正しい件数を見せるため
         lastDay = session.Today;
         dayTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
         dayTimer.Tick += OnDayTimerTick;
         dayTimer.Start();
+    }
+
+    /// <summary>
+    /// 小窓を前面に出す（トレイのアイコンのクリック、2つ目の起動からの合図）。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 隠れていれば表示し、最小化していれば元に戻して、前面に出す。常に最前面にはしない（Topmost は使わない）。
+    /// </para>
+    /// <para>
+    /// 一覧の描き直しは、隠れている間に日付が変わっていたときだけ行う。件数（今週の完了）と期限の文字が、日付で変わるためである。
+    /// 無条件に描き直すと、案件や期限を入力している途中に、2つ目の起動などで再表示されたとき、
+    /// 入力した文字が保存済みの値で上書きされて消える（レビュー R-001）。
+    /// </para>
+    /// </remarks>
+    public void ShowFromTray()
+    {
+        if (!IsVisible)
+        {
+            Show();
+        }
+
+        if (WindowState == WindowState.Minimized)
+        {
+            WindowState = WindowState.Normal;
+        }
+
+        RefreshIfDayChanged();
+
+        // Activate だけでは、他のアプリが前面にあるとき、タスクバーが点滅するだけのことがある。
+        // 一瞬だけ最前面にしてすぐ戻すと、確実に前面へ出る。常に最前面にはならない
+        Topmost = true;
+        Topmost = false;
+        Activate();
+    }
+
+    /// <summary>
+    /// アプリを終了する前に呼ぶ。位置と大きさを保存し、×ボタンで隠す動作を止める。
+    /// </summary>
+    public void PrepareToExit()
+    {
+        placement.Save();
+        exiting = true;
+    }
+
+    /// <summary>
+    /// ×ボタン（閉じる操作）を、隠す操作に変える（要件2.1）。終了するときだけ、実際に閉じる。
+    /// </summary>
+    /// <param name="e">閉じる操作の情報。</param>
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        if (!exiting)
+        {
+            // 隠す前に、位置と大きさを保存する。次に前面に出したときも、起動し直したときも、同じ場所に出る
+            placement.Save();
+            e.Cancel = true;
+            Hide();
+        }
+
+        base.OnClosing(e);
     }
 
     /// <summary>
@@ -51,16 +130,56 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 今日の日付が、前回の描き直しのときと変わったかを確かめ、変わっていれば描き直す。
+    /// 日付を確かめるタイマーの1回分。日付が変わっていれば描き直す。
     /// </summary>
     private void OnDayTimerTick(object? sender, EventArgs e)
     {
+        RefreshIfDayChanged();
+    }
+
+    /// <summary>
+    /// 今日の日付が、前回の確認のときと変わったかを確かめ、変わっていれば表示を更新する。変わっていなければ何もしない。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// タイマーと、小窓を前面に出すとき（<see cref="ShowFromTray"/>）の、両方から呼ぶ。
+    /// </para>
+    /// <para>
+    /// 日付で変わる表示は、期限の文字と、下端の件数（今週の完了）だけである。並びと行の数は変わらない。
+    /// 一覧を作り直すと、入力途中の欄（案件、期限）の文字が、保存済みの値で上書きされて消える（レビュー R-001）。
+    /// そのため、日付が変わったときは、一覧を作り直さず、変わる表示だけを更新する。
+    /// </para>
+    /// </remarks>
+    private void RefreshIfDayChanged()
+    {
         DateOnly today = session.Today;
-        if (today != lastDay)
+        if (today == lastDay)
         {
-            lastDay = today;
-            Refresh();
+            return;
         }
+
+        lastDay = today;
+
+        // 行ごとに、期限の文字だけを新しい日付で更新する。入力欄の値には触れない
+        foreach (RowView rowView in AllRowViews())
+        {
+            ListRow? row = FindRow(rowView.Id);
+            if (row is not null)
+            {
+                rowView.UpdateForNewDay(row, MakeDetail(rowView.Id));
+            }
+        }
+
+        ShowFooter(session.Model(view).Footer);
+    }
+
+    /// <summary>
+    /// 表示中のすべての行の表示（RowView）。優先順の表示と、案件ごとの表示の、どちらでも同じように取り出す。
+    /// </summary>
+    private IEnumerable<RowView> AllRowViews()
+    {
+        return (PriorityRows.ItemsSource as IEnumerable<RowView> ?? Array.Empty<RowView>())
+            .Concat((GroupedRows.ItemsSource as IEnumerable<GroupView> ?? Array.Empty<GroupView>()).SelectMany(group => group.Rows));
     }
 
     /// <summary>
@@ -335,8 +454,17 @@ public partial class MainWindow : Window
                 group.Rows.Select(row => MakeRowView(row, showProject: false)).ToList())).ToList();
         GroupedRows.Visibility = byOrder ? Visibility.Collapsed : Visibility.Visible;
 
-        InProgressText.Text = $"{ListScreenModel.StateName(TaskState.InProgress)} {model.Footer.InProgressCount}件";
-        CompletedText.Text = $"今週の完了 {model.Footer.CompletedThisWeekCount}件";
+        ShowFooter(model.Footer);
+    }
+
+    /// <summary>
+    /// 下端の件数（着手中、今週の完了）を表示する。一覧を作り直すときと、日付が変わったときに使う。
+    /// </summary>
+    /// <param name="footer">表示する件数。</param>
+    private void ShowFooter(ListFooter footer)
+    {
+        InProgressText.Text = $"{ListScreenModel.StateName(TaskState.InProgress)} {footer.InProgressCount}件";
+        CompletedText.Text = $"今週の完了 {footer.CompletedThisWeekCount}件";
     }
 
     /// <summary>
@@ -630,9 +758,7 @@ public partial class MainWindow : Window
     /// </summary>
     private RowView? FindRowView(Guid id)
     {
-        IEnumerable<RowView> all = (PriorityRows.ItemsSource as IEnumerable<RowView> ?? Array.Empty<RowView>())
-            .Concat((GroupedRows.ItemsSource as IEnumerable<GroupView> ?? Array.Empty<GroupView>()).SelectMany(group => group.Rows));
-        return all.FirstOrDefault(row => row.Id == id);
+        return AllRowViews().FirstOrDefault(row => row.Id == id);
     }
 
     /// <summary>
