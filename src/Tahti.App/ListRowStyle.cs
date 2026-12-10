@@ -15,22 +15,26 @@ namespace Tahti.App;
 public static class ListRowStyle
 {
     /// <summary>
-    /// 状態の印の文字の色（A1）。
+    /// 状態の印の文字の色（A1）。履歴の完了・中止は、一覧の3状態と混ざらない灰色系（モックの値）。
     /// </summary>
     public static SolidColorBrush ChipForeground(TaskState state) => ToBrush(state switch
     {
         TaskState.NotStarted => "#2E5577",
         TaskState.InProgress => "#2C6A48",
+        TaskState.Completed => "#46463F",
+        TaskState.Cancelled => "#6B4A3F",
         _ => "#6E5210",
     });
 
     /// <summary>
-    /// 状態の印の塗りの色（A1、淡い塗り）。
+    /// 状態の印の塗りの色（A1、淡い塗り）。履歴の完了・中止は、一覧の3状態と混ざらない灰色系（モックの値）。
     /// </summary>
     public static SolidColorBrush ChipBackground(TaskState state) => ToBrush(state switch
     {
         TaskState.NotStarted => "#DCE8F4",
         TaskState.InProgress => "#D9EEE0",
+        TaskState.Completed => "#E7E7E2",
+        TaskState.Cancelled => "#EDE4DF",
         _ => "#F6E9C8",
     });
 

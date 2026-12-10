@@ -26,7 +26,7 @@ public sealed class TaskRepository
     /// <summary>
     /// スキーマの版。保存する項目を足したり変えたりするときに上げる。
     /// </summary>
-    public const int CurrentSchemaVersion = 2;
+    public const int CurrentSchemaVersion = 3;
 
     private readonly string connectionString;
 
@@ -80,14 +80,15 @@ public sealed class TaskRepository
             using SqliteCommand insert = connection.CreateCommand();
             insert.Transaction = transaction;
             insert.CommandText = """
-                INSERT INTO tasks (id, state, project, started_at, completed_at, resume_state, restore_state, sort_order, title, due_date)
-                VALUES ($id, $state, $project, $startedAt, $completedAt, $resumeState, $restoreState, $sortOrder, $title, $dueDate);
+                INSERT INTO tasks (id, state, project, started_at, completed_at, resume_state, restore_state, sort_order, title, due_date, cancelled_at)
+                VALUES ($id, $state, $project, $startedAt, $completedAt, $resumeState, $restoreState, $sortOrder, $title, $dueDate, $cancelledAt);
                 """;
             insert.Parameters.AddWithValue("$id", task.Id.ToString("D"));
             insert.Parameters.AddWithValue("$state", (int)task.State);
             insert.Parameters.AddWithValue("$project", (object?)task.Project ?? DBNull.Value);
             insert.Parameters.AddWithValue("$startedAt", ToText(task.StartedAt));
             insert.Parameters.AddWithValue("$completedAt", ToText(task.CompletedAt));
+            insert.Parameters.AddWithValue("$cancelledAt", ToText(task.CancelledAt));
             insert.Parameters.AddWithValue("$resumeState", ToValue(task.ResumeState));
             insert.Parameters.AddWithValue("$restoreState", ToValue(task.RestoreState));
             insert.Parameters.AddWithValue("$sortOrder", positions.TryGetValue(task.Id, out int position) ? position : DBNull.Value);
@@ -166,7 +167,7 @@ public sealed class TaskRepository
 
         using SqliteCommand select = connection.CreateCommand();
         select.CommandText = """
-            SELECT id, state, project, started_at, completed_at, resume_state, restore_state, sort_order, title, due_date
+            SELECT id, state, project, started_at, completed_at, resume_state, restore_state, sort_order, title, due_date, cancelled_at
             FROM tasks
             ORDER BY sort_order IS NULL, sort_order, id;
             """;
@@ -185,7 +186,8 @@ public sealed class TaskRepository
                     ReadState(reader, 5, "resume_state"),
                     ReadState(reader, 6, "restore_state"),
                     ReadText(reader, 8, "title") ?? string.Empty,
-                    ReadDate(reader, 9, "due_date"));
+                    ReadDate(reader, 9, "due_date"),
+                    ReadTime(reader, 10, "cancelled_at"));
                 task = TaskItem.FromSnapshot(snapshot, timeProvider);
             }
             catch (FormatException ex)
@@ -277,14 +279,7 @@ public sealed class TaskRepository
 
             if (version < CurrentSchemaVersion)
             {
-                // 移行の手順は、版ごとに用意する。今は版 1 から版 2 への移行だけがある
-                if (version == 1)
-                {
-                    MigrateFromVersion1(connection, outer);
-                    return;
-                }
-
-                throw new InvalidDataException($"保存したデータの版（{version}）が、このアプリが扱える版（{CurrentSchemaVersion}）より古く、移行の手順がありません。");
+                MigrateToCurrent(connection, outer, version);
             }
 
             return;
@@ -315,7 +310,8 @@ public sealed class TaskRepository
                     restore_state INTEGER NULL,
                     sort_order INTEGER NULL,
                     title TEXT NOT NULL DEFAULT '',
-                    due_date TEXT NULL
+                    due_date TEXT NULL,
+                    cancelled_at TEXT NULL
                 );
                 """;
             create.ExecuteNonQuery();
@@ -336,31 +332,41 @@ public sealed class TaskRepository
     }
 
     /// <summary>
-    /// 版 1 のデータベースを、版 2 へ移行する。本文（title）と期限（due_date）の列を足す。
+    /// 古い版のデータベースを、現行の版まで移行する。版 N から版 N+1 の手順を、現行の版になるまで続けて実行する。
     /// </summary>
     /// <remarks>
-    /// 既存の行は、本文が空、期限が NULL になる。移行は1つのトランザクションで行う。
-    /// 途中で失敗すると、列は足されず、版も 1 のまま残る。
+    /// <para>
+    /// 版を1つずつ上げる手順に分けているのは、版 1 のデータも、版 2 を経て現行の版まで移行できるようにするためである。
+    /// 現行の版が上がったときは、手順を1つ足すだけでよい。
+    /// </para>
+    /// <para>
+    /// 移行全体を1つのトランザクションで行う。途中で失敗すると、列は足されず、版も元のまま残る。
+    /// 読み込み全体のトランザクション（<paramref name="outer"/>）があれば、そこに含め、検証が通ったときだけ確定する。
+    /// </para>
     /// </remarks>
-    private static void MigrateFromVersion1(SqliteConnection connection, SqliteTransaction? outer)
+    /// <param name="connection">接続。</param>
+    /// <param name="outer">読み込み全体のトランザクション。なければ null。</param>
+    /// <param name="fromVersion">移行前の版。現行の版より小さいこと。</param>
+    /// <exception cref="InvalidDataException">この版からの移行の手順がないとき。</exception>
+    private static void MigrateToCurrent(SqliteConnection connection, SqliteTransaction? outer, int fromVersion)
     {
         // 外側のトランザクション（読み込み全体）があれば、そこに含める。無ければ、この移行だけで確定する
         using SqliteTransaction? own = outer is null ? connection.BeginTransaction() : null;
         SqliteTransaction transaction = outer ?? own!;
-        // 列ごとに別のコマンドにしている。1つのコマンドに複数の文をまとめても実行できるが、
-        // 列の追加を1つずつ読めるようにするため、分けて書く
-        using (SqliteCommand addTitle = connection.CreateCommand())
-        {
-            addTitle.Transaction = transaction;
-            addTitle.CommandText = "ALTER TABLE tasks ADD COLUMN title TEXT NOT NULL DEFAULT '';";
-            addTitle.ExecuteNonQuery();
-        }
 
-        using (SqliteCommand addDueDate = connection.CreateCommand())
+        for (int version = fromVersion; version < CurrentSchemaVersion; version++)
         {
-            addDueDate.Transaction = transaction;
-            addDueDate.CommandText = "ALTER TABLE tasks ADD COLUMN due_date TEXT NULL;";
-            addDueDate.ExecuteNonQuery();
+            switch (version)
+            {
+                case 1:
+                    MigrateFromVersion1(connection, transaction);
+                    break;
+                case 2:
+                    MigrateFromVersion2(connection, transaction);
+                    break;
+                default:
+                    throw new InvalidDataException($"保存したデータの版（{version}）が、このアプリが扱える版（{CurrentSchemaVersion}）より古く、移行の手順がありません。");
+            }
         }
 
         using (SqliteCommand update = connection.CreateCommand())
@@ -372,10 +378,45 @@ public sealed class TaskRepository
         }
 
         // 自分で作ったトランザクションだけ確定する。外側（読み込み全体）があれば、その確定に任せる
-        if (outer is null)
+        if (own is not null)
         {
-            transaction.Commit();
+            own.Commit();
         }
+    }
+
+    /// <summary>
+    /// 版 1 から版 2 への移行の手順。本文（title）と期限（due_date）の列を足す。
+    /// </summary>
+    /// <remarks>既存の行は、本文が空、期限が NULL になる。版の記録の更新は、呼び出し側（<see cref="MigrateToCurrent"/>）が最後に1回行う。</remarks>
+    private static void MigrateFromVersion1(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        // 列ごとに別のコマンドにしている。1つのコマンドに複数の文をまとめても実行できるが、
+        // 列の追加を1つずつ読めるようにするため、分けて書く
+        AddColumn(connection, transaction, "ALTER TABLE tasks ADD COLUMN title TEXT NOT NULL DEFAULT '';");
+        AddColumn(connection, transaction, "ALTER TABLE tasks ADD COLUMN due_date TEXT NULL;");
+    }
+
+    /// <summary>
+    /// 版 2 から版 3 への移行の手順。中止日時（cancelled_at）の列を足す（要件2.4、4章）。
+    /// </summary>
+    /// <remarks>
+    /// 既存の中止のタスクは、中止日時が NULL になる。いつ中止したかは、保存していなかったため復元できない。
+    /// 履歴では、中止日時のない中止のタスクを、新しい順の最後に置く。
+    /// </remarks>
+    private static void MigrateFromVersion2(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        AddColumn(connection, transaction, "ALTER TABLE tasks ADD COLUMN cancelled_at TEXT NULL;");
+    }
+
+    /// <summary>
+    /// 列を足す SQL を、トランザクションの中で実行する。
+    /// </summary>
+    private static void AddColumn(SqliteConnection connection, SqliteTransaction transaction, string sql)
+    {
+        using SqliteCommand command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
     }
 
     /// <summary>

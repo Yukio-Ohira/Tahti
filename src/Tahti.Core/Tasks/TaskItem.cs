@@ -23,7 +23,7 @@ public sealed class TaskItem
     /// <summary>
     /// 着手前のタスクを作る。
     /// </summary>
-    /// <param name="timeProvider">着手日時と完了日時を記録するときの、現在時刻の取得先。テストでは時刻を固定したものを渡す。</param>
+    /// <param name="timeProvider">着手日時、完了日時、中止日時を記録するときの、現在時刻の取得先。テストでは時刻を固定したものを渡す。</param>
     public TaskItem(TimeProvider timeProvider)
     {
         ArgumentNullException.ThrowIfNull(timeProvider);
@@ -36,7 +36,7 @@ public sealed class TaskItem
     /// 保存した値から、タスクを作り直す。
     /// </summary>
     /// <param name="snapshot">保存した値。</param>
-    /// <param name="timeProvider">この後の操作で、着手日時と完了日時を記録するときの、現在時刻の取得先。</param>
+    /// <param name="timeProvider">この後の操作で、着手日時、完了日時、中止日時を記録するときの、現在時刻の取得先。</param>
     /// <returns>保存した値と同じ内容のタスク。</returns>
     /// <exception cref="InvalidTaskSnapshotException">保存した値が、状態の遷移の規則と矛盾するとき。</exception>
     public static TaskItem FromSnapshot(TaskSnapshot snapshot, TimeProvider timeProvider)
@@ -51,6 +51,7 @@ public sealed class TaskItem
             State = snapshot.State,
             StartedAt = snapshot.StartedAt,
             CompletedAt = snapshot.CompletedAt,
+            CancelledAt = snapshot.CancelledAt,
             ResumeState = snapshot.ResumeState,
             RestoreState = snapshot.RestoreState,
             Title = snapshot.Title,
@@ -66,7 +67,7 @@ public sealed class TaskItem
     /// <returns>保存する値。</returns>
     public TaskSnapshot ToSnapshot()
     {
-        return new TaskSnapshot(Id, State, Project, StartedAt, CompletedAt, ResumeState, RestoreState, Title, DueDate);
+        return new TaskSnapshot(Id, State, Project, StartedAt, CompletedAt, ResumeState, RestoreState, Title, DueDate, CancelledAt);
     }
 
     /// <summary>
@@ -86,6 +87,15 @@ public sealed class TaskItem
     /// 完了した日時。完了のタスクだけが持つ。一覧へ戻すと消え、再び完了したときに新しい日時を記録する。
     /// </summary>
     public DateTimeOffset? CompletedAt { get; private set; }
+
+    /// <summary>
+    /// 中止した日時。中止のタスクだけが持つ。一覧へ戻すと消え、再び中止したときに新しい日時を記録する。
+    /// </summary>
+    /// <remarks>
+    /// 履歴で、完了と中止を混ぜて新しい順に並べ、中止の行に日付を出すために持つ（要件2.4、4章）。
+    /// 完了日時（<see cref="CompletedAt"/>）とは別の項目にする。今週の完了件数が、中止を数えないようにするため。
+    /// </remarks>
+    public DateTimeOffset? CancelledAt { get; private set; }
 
     /// <summary>
     /// 保留から再開したときに戻る状態（着手前または着手中）。保留にしたときに記録し、再開すると消す。
@@ -208,10 +218,11 @@ public sealed class TaskItem
         EnsureState(TaskTransition.Cancel, TaskState.NotStarted, TaskState.InProgress, TaskState.OnHold);
         RestoreState = State;
         State = TaskState.Cancelled;
+        CancelledAt = timeProvider.GetUtcNow();
     }
 
     /// <summary>
-    /// 履歴から一覧へ戻す。完了または中止にする直前の状態へ戻し、完了日時と復帰先を消す。
+    /// 履歴から一覧へ戻す。完了または中止にする直前の状態へ戻し、完了日時、中止日時、復帰先を消す。
     /// </summary>
     /// <remarks>
     /// 期限と着手日時は変えない（要件3章）。直前が保留なら保留へ戻り、さらに再開すると保留前の状態へ戻る。
@@ -224,6 +235,7 @@ public sealed class TaskItem
         State = RestoreState ?? throw new InvalidOperationException("履歴のタスクに、復帰先がありません。");
         RestoreState = null;
         CompletedAt = null;
+        CancelledAt = null;
     }
 
     /// <summary>

@@ -50,6 +50,11 @@ public partial class MainWindow : Window
         // 拡大率が確定したあと、表示される前に、前回の位置と大きさを復元する（収まらないときは既定の位置と大きさ）
         SourceInitialized += (_, _) => placement.Restore();
 
+        // 履歴の面。一覧へ戻る操作と、タスクを一覧へ戻したことの通知を受ける
+        HistoryPanel.Attach(session);
+        HistoryPanel.ReturnRequested += (_, _) => ShowList();
+        HistoryPanel.TaskRestored += (_, _) => Refresh();
+
         Refresh();
 
         // 日付の切り替わり（週をまたぐ、深夜の0時など）を検出して描き直す（レビュー R-006）。
@@ -171,6 +176,13 @@ public partial class MainWindow : Window
         }
 
         ShowFooter(session.Model(view).Footer);
+
+        // 履歴の面を開いているときは、履歴の日付の書式（同じ年かで変わる）も、新しい日付で描き直す。
+        // 履歴の入力欄は検索欄だけで、描き直しても、検索欄の文字は残る
+        if (HistoryPanel.Visibility == Visibility.Visible)
+        {
+            HistoryPanel.Refresh();
+        }
     }
 
     /// <summary>
@@ -180,6 +192,37 @@ public partial class MainWindow : Window
     {
         return (PriorityRows.ItemsSource as IEnumerable<RowView> ?? Array.Empty<RowView>())
             .Concat((GroupedRows.ItemsSource as IEnumerable<GroupView> ?? Array.Empty<GroupView>()).SelectMany(group => group.Rows));
+    }
+
+    /// <summary>
+    /// 「履歴」ボタン。一覧の面を隠し、履歴の面を出す（要件2.4）。
+    /// </summary>
+    private void OnHistoryClick(object sender, RoutedEventArgs e)
+    {
+        ShowHistory();
+    }
+
+    /// <summary>
+    /// 履歴の面を出す。履歴は、開くたびに、検索語と絞り込みを初期の状態へ戻して描く。
+    /// </summary>
+    private void ShowHistory()
+    {
+        ListPanel.Visibility = Visibility.Collapsed;
+        HistoryPanel.Visibility = Visibility.Visible;
+        HistoryPanel.Open();
+    }
+
+    /// <summary>
+    /// 一覧の面へ戻す（「一覧へ戻る」ボタン、Esc）。履歴の面を隠し、一覧の面を出す。
+    /// </summary>
+    /// <remarks>
+    /// 戻ったときに、入力欄へフォーカスは置かない。起動したときや、小窓を前面に出したときも、入力欄へは置いておらず、
+    /// 一覧の画面の振る舞いをそろえるため。
+    /// </remarks>
+    private void ShowList()
+    {
+        HistoryPanel.Visibility = Visibility.Collapsed;
+        ListPanel.Visibility = Visibility.Visible;
     }
 
     /// <summary>
@@ -283,30 +326,10 @@ public partial class MainWindow : Window
     /// <returns>操作が成功したら true。</returns>
     private bool RunOperation(Action operation)
     {
-        try
-        {
-            operation();
-            Refresh();
-            return true;
-        }
-        catch (ArgumentException ex)
-        {
-            // 入力の不備（本文が空など）。保存には進んでいない
-            MessageBox.Show(this, ex.Message, "Tahti", MessageBoxButton.OK, MessageBoxImage.Warning);
-        }
-        catch (SaveFailedException ex)
-        {
-            // 保存に失敗した。表示している一覧は操作前のまま残っているので、理由を出す
-            MessageBox.Show(
-                this,
-                ex.Message + "\n\n操作は取り消されました。もう一度お試しください。",
-                "Tahti",
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
-        }
-
+        // 成功しても失敗しても描き直す。失敗したときは、一覧は操作前のままなので、入力欄などの表示を保存済みの値へ戻すことになる
+        bool succeeded = OperationRunner.Run(this, operation);
         Refresh();
-        return false;
+        return succeeded;
     }
 
     /// <summary>

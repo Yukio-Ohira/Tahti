@@ -7,5 +7,33 @@
       最後の窓が閉じても、アプリを終了しない。終了は、タスクトレイのメニューの「終了」から、Shutdown を呼んで行う。
     -->
     <Application.Resources>
+        <!--
+          一覧の画面（MainWindow）と、履歴の画面（HistoryView）で共有する色とスタイル。
+          色と寸法は、mocks/claude/styles.css の値に合わせる（モックで確定した案 A1・B1・C2）。
+        -->
+        <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
+
+        <SolidColorBrush x:Key="InkBrush" Color="#33302B" />
+        <SolidColorBrush x:Key="MutedBrush" Color="#6B635A" />
+        <SolidColorBrush x:Key="RowBrush" Color="#FFFFFF" />
+        <SolidColorBrush x:Key="RowBorderBrush" Color="#EAE3D8" />
+        <SolidColorBrush x:Key="SoftFore" Color="#235F58" />
+        <SolidColorBrush x:Key="SoftBack" Color="#EAF4F2" />
+        <SolidColorBrush x:Key="SoftBorder" Color="#B9D9D3" />
+        <SolidColorBrush x:Key="FootBack" Color="#F2ECE2" />
+        <SolidColorBrush x:Key="FootBorder" Color="#E3DACD" />
+
+        <Style x:Key="SoftButton" TargetType="Button">
+            <Setter Property="Height" Value="28" />
+            <Setter Property="MinWidth" Value="48" />
+            <Setter Property="Padding" Value="8,0" />
+            <Setter Property="Margin" Value="0" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="Foreground" Value="{StaticResource SoftFore}" />
+            <Setter Property="Background" Value="{StaticResource SoftBack}" />
+            <Setter Property="BorderBrush" Value="{StaticResource SoftBorder}" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
     </Application.Resources>
 </Application>

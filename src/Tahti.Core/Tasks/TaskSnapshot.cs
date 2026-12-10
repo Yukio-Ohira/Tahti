@@ -16,6 +16,7 @@ namespace Tahti.Core.Tasks;
 /// <param name="RestoreState">履歴から一覧へ戻したときに戻る状態。</param>
 /// <param name="Title">本文。空でもよい（v1 のデータから移行したタスクは空になる）。</param>
 /// <param name="DueDate">期限。設定していないときは null。</param>
+/// <param name="CancelledAt">中止した日時。中止のタスクだけが持つ。保存の版 2 以前から移行した中止のタスクでは null のことがある。</param>
 public sealed record TaskSnapshot(
     Guid Id,
     TaskState State,
@@ -25,7 +26,8 @@ public sealed record TaskSnapshot(
     TaskState? ResumeState,
     TaskState? RestoreState,
     string Title = "",
-    DateOnly? DueDate = null)
+    DateOnly? DueDate = null,
+    DateTimeOffset? CancelledAt = null)
 {
     /// <summary>
     /// 値の組み合わせが、状態の遷移の規則に合っていることを確かめる。
@@ -33,11 +35,12 @@ public sealed record TaskSnapshot(
     /// <remarks>
     /// 規則は次のとおり。
     /// <list type="bullet">
-    /// <item>着手前は、日時も戻り先も持たない。</item>
-    /// <item>着手中は、着手日時を持ち、完了日時と戻り先を持たない。</item>
-    /// <item>保留は、再開先（着手前または着手中）を持つ。再開先が着手中なら着手日時を持ち、着手前なら持たない。完了日時と復帰先を持たない。</item>
-    /// <item>完了は、完了日時と復帰先（着手前または着手中）を持ち、再開先を持たない。復帰先が着手中なら着手日時を持ち、着手前なら持たない。保留からは直接完了できないため、復帰先は保留にならない（要件3章）。</item>
-    /// <item>中止は、復帰先（着手前、着手中、保留のいずれか）を持ち、完了日時を持たない。復帰先が保留なら再開先を持つ。それ以外は持たない。</item>
+    /// <item>着手前は、日時も戻り先も持たない（完了日時と中止日時も持たない）。</item>
+    /// <item>着手中は、着手日時を持ち、完了日時、中止日時、戻り先を持たない。</item>
+    /// <item>保留は、再開先（着手前または着手中）を持つ。再開先が着手中なら着手日時を持ち、着手前なら持たない。完了日時、中止日時、復帰先を持たない。</item>
+    /// <item>完了は、完了日時と復帰先（着手前または着手中）を持ち、再開先を持たない。復帰先が着手中なら着手日時を持ち、着手前なら持たない。保留からは直接完了できないため、復帰先は保留にならない（要件3章）。中止日時を持たない。</item>
+    /// <item>中止は、復帰先（着手前、着手中、保留のいずれか）を持ち、完了日時を持たない。復帰先が保留なら再開先を持つ。それ以外は持たない。
+    /// 中止日時は持つが、必須にしない（保存の版 2 以前に中止したタスクは、中止日時がない）。</item>
     /// </list>
     /// </remarks>
     /// <exception cref="InvalidTaskSnapshotException">規則に合わないとき。</exception>
@@ -48,6 +51,7 @@ public sealed record TaskSnapshot(
             case TaskState.NotStarted:
                 Require(StartedAt is null, "着手前のタスクは、着手日時を持てません。");
                 Require(CompletedAt is null, "着手前のタスクは、完了日時を持てません。");
+                Require(CancelledAt is null, "着手前のタスクは、中止日時を持てません。");
                 Require(ResumeState is null, "着手前のタスクは、再開先を持てません。");
                 Require(RestoreState is null, "着手前のタスクは、復帰先を持てません。");
                 break;
@@ -55,6 +59,7 @@ public sealed record TaskSnapshot(
             case TaskState.InProgress:
                 Require(StartedAt is not null, "着手中のタスクは、着手日時が必要です。");
                 Require(CompletedAt is null, "着手中のタスクは、完了日時を持てません。");
+                Require(CancelledAt is null, "着手中のタスクは、中止日時を持てません。");
                 Require(ResumeState is null, "着手中のタスクは、再開先を持てません。");
                 Require(RestoreState is null, "着手中のタスクは、復帰先を持てません。");
                 break;
@@ -63,11 +68,13 @@ public sealed record TaskSnapshot(
                 Require(ResumeState is TaskState.NotStarted or TaskState.InProgress, "保留のタスクは、再開先（着手前または着手中）が必要です。");
                 RequireStartedAtMatches(ResumeState!.Value, "保留");
                 Require(CompletedAt is null, "保留のタスクは、完了日時を持てません。");
+                Require(CancelledAt is null, "保留のタスクは、中止日時を持てません。");
                 Require(RestoreState is null, "保留のタスクは、復帰先を持てません。");
                 break;
 
             case TaskState.Completed:
                 Require(CompletedAt is not null, "完了のタスクは、完了日時が必要です。");
+                Require(CancelledAt is null, "完了のタスクは、中止日時を持てません。");
                 // 完了にできるのは、着手前と着手中だけ。保留からは直接完了できないため、復帰先は保留にならない
                 Require(RestoreState is TaskState.NotStarted or TaskState.InProgress, "完了のタスクは、復帰先（着手前または着手中）が必要です。");
                 RequireStartedAtMatches(RestoreState!.Value, "完了");
@@ -75,6 +82,7 @@ public sealed record TaskSnapshot(
                 break;
 
             case TaskState.Cancelled:
+                // 中止日時は、版 2 以前から移行した中止のタスクでは空のことがあるため、必須にしない（要件4章、保存の移行）
                 Require(CompletedAt is null, "中止のタスクは、完了日時を持てません。");
                 Require(
                     RestoreState is TaskState.NotStarted or TaskState.InProgress or TaskState.OnHold,

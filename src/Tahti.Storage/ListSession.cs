@@ -58,6 +58,13 @@ public sealed class ListSession
     public ListScreenModel Model(ListViewMode view) => ListScreenModel.Create(Board, view, Today, timeZone);
 
     /// <summary>
+    /// 履歴の表示の値を作る（要件2.4）。完了と中止のタスクを、検索語と絞り込みに従って、新しい順に並べる。
+    /// </summary>
+    /// <param name="query">検索語。本文と案件名に対して探す。空なら検索しない。</param>
+    /// <param name="filter">絞り込み（すべて、完了、中止）。</param>
+    public HistoryModel History(string query, HistoryFilter filter) => HistoryModel.Create(Board, query, filter, Today, timeZone);
+
+    /// <summary>
     /// 本文を指定して、新しいタスクを末尾に加え、保存する（要件2.3）。
     /// </summary>
     /// <param name="title">本文。空なら拒否する。</param>
@@ -175,6 +182,25 @@ public sealed class ListSession
         Apply(board =>
         {
             board.Cancel(Find(board, id));
+            return true;
+        });
+    }
+
+    /// <summary>
+    /// 履歴の「一覧へ戻す」を行い、保存する（要件2.4、3章）。
+    /// </summary>
+    /// <remarks>
+    /// 完了または中止にする直前の状態へ戻し、優先順の末尾に置く。完了日または中止日は消え、期限は変えない。
+    /// 直前が保留なら保留に戻る。状態の戻し方と並びの更新は、1回の保存で整合させる（要件4章）。
+    /// </remarks>
+    /// <param name="id">履歴のタスクの識別子。</param>
+    /// <exception cref="InvalidTaskTransitionException">完了でも中止でもないとき（履歴にないタスク）。</exception>
+    /// <exception cref="SaveFailedException">保存に失敗したとき。一覧は操作前のまま残る。</exception>
+    public void RestoreToList(Guid id)
+    {
+        Apply(board =>
+        {
+            board.Restore(Find(board, id));
             return true;
         });
     }
