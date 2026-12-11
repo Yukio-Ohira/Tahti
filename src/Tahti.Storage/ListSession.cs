@@ -17,6 +17,11 @@ namespace Tahti.Storage;
 /// 更新は呼び出した順に行う。画面からは、保存中も画面を操作できるように、Async で終わるメソッドを使う。
 /// 同期のメソッドは、それ以前の更新が終わるまで呼び出し元を待たせるため、画面のスレッドからは呼び出さない。
 /// </para>
+/// <para>
+/// 非同期の更新は、保存のあと、呼び出し元のスレッドへ戻って完了する。非同期の更新が残っている間に同期のメソッドを呼ぶと、
+/// 戻る先のスレッドを塞いで止まり得る。そのため、同期のメソッドは、待たずに <see cref="InvalidOperationException"/> で拒否する。
+/// 非同期の更新が残っていないときの同期のメソッドは、従来どおり使える（レビュー C-001）。
+/// </para>
 /// </remarks>
 public sealed partial class ListSession
 {
@@ -234,9 +239,10 @@ public sealed partial class ListSession
     /// </remarks>
     /// <param name="operation">複製に行う操作。一覧を変えたら true、何も変えなかったら false を返す。</param>
     /// <exception cref="SaveFailedException">保存に失敗したとき。</exception>
+    /// <exception cref="InvalidOperationException">非同期の更新が残っているとき（待つと止まり得るため、待たずに拒否する）。</exception>
     private void Apply(Func<TaskBoard, bool> operation)
     {
-        (Task previous, TaskCompletionSource completion) = ReserveOperation();
+        (Task previous, TaskCompletionSource completion) = ReserveOperation(asynchronous: false);
         try
         {
             previous.GetAwaiter().GetResult();

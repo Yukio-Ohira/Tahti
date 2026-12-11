@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Microsoft.Data.Sqlite;
 using Tahti.Core.Tasks;
 
@@ -158,6 +159,63 @@ public sealed class AsyncListSessionTests : IDisposable
         Assert.Equal("後続のタスク", Assert.Single(Open().Board.Tasks).Title);
     }
 
+    /// <summary>
+    /// 非同期の更新が残っている間に同期のメソッドを呼ぶと、待たずに拒否する（レビュー C-001）。
+    /// 拒否した操作は適用せず、非同期の更新が終われば、同期のメソッドをまた使える。
+    /// </summary>
+    [Fact]
+    public async Task 非同期の更新が残っている間は_同期のメソッドを待たずに拒否する()
+    {
+        ListSession session = Open();
+        using SqliteConnection connection = OpenConnection();
+        using SqliteTransaction transaction = connection.BeginTransaction();
+
+        Task pendingAdd = session.AddTaskAsync("非同期で追加");
+
+        Assert.Throws<InvalidOperationException>(() => session.AddTask("拒否される同期の追加"));
+        Assert.Empty(session.Board.Tasks);
+
+        transaction.Rollback();
+        await pendingAdd.WaitAsync(TimeSpan.FromSeconds(10));
+        session.AddTask("終わった後の同期の追加");
+
+        // 拒否した操作は、適用されていない。拒否は、後続の更新を止めていない
+        Assert.Equal(["非同期で追加", "終わった後の同期の追加"], session.Board.OrderedItems.Select(task => task.Title));
+        Assert.Equal(2, Open().Board.Tasks.Count);
+    }
+
+    /// <summary>
+    /// 画面のスレッド（1本のスレッドで順に実行する文脈）で保存が残っているときに、同期のメソッドを呼んでも、
+    /// 止まらずに拒否され、保存の完了後に画面のスレッドへ戻って後始末できる（レビュー C-001 の再現条件）。
+    /// </summary>
+    [Fact]
+    public async Task 画面のスレッドで同期のメソッドを呼んでも_止まらず拒否される()
+    {
+        ListSession session = Open();
+        using SqliteConnection connection = OpenConnection();
+        using SqliteTransaction transaction = connection.BeginTransaction();
+        using var uiThread = new SingleThreadContext();
+        Task? pendingAdd = null;
+        Exception? rejected = null;
+
+        // 画面のスレッドで、非同期の保存を始め、続けて同期のメソッドを呼ぶ。
+        // 拒否が働かないと、ここで止まる。テスト全体が固まらないように、待つ時間に期限を付ける
+        await uiThread.RunAsync(() =>
+        {
+            pendingAdd = session.AddTaskAsync("非同期で追加");
+            rejected = Record.Exception(() => session.AddTask("拒否される同期の追加"));
+        }).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.IsType<InvalidOperationException>(rejected);
+
+        // ロックを解くと、保存の後始末が画面のスレッドへ戻り、止まらずに終わる
+        transaction.Rollback();
+        await pendingAdd!.WaitAsync(TimeSpan.FromSeconds(10));
+        await session.WaitForPendingOperationsAsync().WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal("非同期で追加", Assert.Single(session.Board.Tasks).Title);
+    }
+
     private ListSession Open() => new(database.FilePath, clock, TimeZoneInfo.Utc);
 
     private SqliteConnection OpenConnection()
@@ -169,4 +227,57 @@ public sealed class AsyncListSessionTests : IDisposable
     }
 
     private static SecretMemo MemoOf(ListSession session, Guid id) => session.Board.Tasks.Single(task => task.Id == id).Memo;
+
+    /// <summary>
+    /// 1本のスレッドで、依頼された処理を順に実行する文脈。WPF の画面のスレッドの代わりに使う。
+    /// 非同期の更新が、保存のあと、この文脈（呼び出し元）へ戻る動作を再現する。
+    /// </summary>
+    private sealed class SingleThreadContext : SynchronizationContext, IDisposable
+    {
+        private readonly BlockingCollection<(SendOrPostCallback Callback, object? State)> queue = [];
+
+        /// <summary>専用のスレッドを起動する。</summary>
+        public SingleThreadContext()
+        {
+            new Thread(Loop) { IsBackground = true }.Start();
+        }
+
+        /// <summary>処理を、専用のスレッドの順番待ちに加える。</summary>
+        public override void Post(SendOrPostCallback d, object? state) => queue.Add((d, state));
+
+        /// <summary>
+        /// 処理を専用のスレッドで実行し、終わったら完了する Task を返す。処理の例外は、Task へ伝える。
+        /// </summary>
+        public Task RunAsync(Action action)
+        {
+            var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Post(
+                _ =>
+                {
+                    try
+                    {
+                        action();
+                        completion.SetResult();
+                    }
+                    catch (Exception exception)
+                    {
+                        completion.SetException(exception);
+                    }
+                },
+                null);
+            return completion.Task;
+        }
+
+        /// <summary>専用のスレッドを終わらせる。</summary>
+        public void Dispose() => queue.CompleteAdding();
+
+        private void Loop()
+        {
+            SetSynchronizationContext(this);
+            foreach ((SendOrPostCallback callback, object? state) in queue.GetConsumingEnumerable())
+            {
+                callback(state);
+            }
+        }
+    }
 }
