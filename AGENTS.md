@@ -71,6 +71,16 @@ dotnet run --project src/Tahti.App/Tahti.App.csproj
 - 将来の拡張を考え、必要十分なモジュール分割とディレクトリ構成にする。
 - Gitにコミットするときは、内容を簡潔に説明する日本語のコミットメッセージを付ける。
 
+## code-review-graph（任意のローカル補助ツール）
+
+- グラフと索引は `.code-review-graph/` に保存する。フォルダー全体を `.gitignore` で除外しており、Gitに追加しない。
+- 初回はリポジトリのルートで `code-review-graph build`、変更後やブランチの切り替え後は `code-review-graph update` を実行する。自動更新のフックがない環境では手動で更新する。導入手順は [README.md](README.md) を参照する。
+- MCPの呼び出しでは `repo_root` に作業中のリポジトリのルートを指定する。最初に `get_minimal_context_tool` で状態を確認する。
+- 呼び出し関係・依存・テストの対応は `query_graph_tool`、変更の影響範囲は `get_impact_radius_tool`、差分のレビューは `detect_changes_tool` を入口にして、読む範囲を絞る。
+- グラフの出力だけを根拠にコードを変更せず、実際のソースとテストを読む。矛盾する場合はソースを正とする。検索結果が空でも、未インデックスの可能性がある。
+- グラフが未作成・空・古い場合はその旨を伝える。作成・更新の依頼がなければ、通常のファイル検索で調査を続ける。
+- Embeddingの作成は任意である。構造の調査のために、外部サービスへの送信やEmbeddingの作成を自動で行わない。
+
 ## 議論ボード
 
 `.discussions/` に、設計の議論の記録がある。Git管理の対象外（`.git/info/exclude` で除外）で、コミットしない。議論の結論は `docs/requirements.md` に反映済みなので、通常の作業では読まなくてよい。

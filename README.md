@@ -65,6 +65,32 @@ dotnet run --project src/Tahti.App/Tahti.App.csproj
 | `tests/Tahti.Core.Tests` | `Tahti.Core` のテスト（xUnit） |
 | `tests/Tahti.Storage.Tests` | `Tahti.Storage` のテスト（xUnit）。実際のSQLiteのファイルを一時フォルダーに作って確かめる |
 
+### code-review-graph（任意の開発補助ツール）
+
+[code-review-graph](https://github.com/tirth8205/code-review-graph) で、コードの呼び出し関係、依存、テストとの対応をローカルで索引化できる。アプリのビルドや実行には不要である。Python 3.10以降を用意し、リポジトリのルートで実行する。
+
+```powershell
+python -m pip install code-review-graph
+code-review-graph build
+code-review-graph status
+```
+
+生成物は `.code-review-graph/` に保存される。このフォルダー全体を `.gitignore` で除外しており、グラフは各自の環境で作る。
+
+コードの変更後やブランチの切り替え後は、次のコマンドで更新する。自動更新のフックがない環境では、手動で実行する。
+
+```powershell
+code-review-graph update
+```
+
+Codexからは、登録済みのcode-review-graph MCPサーバーを使う。未登録の環境では、次のコマンドで登録してCodexを再起動する。これはMCPの登録だけを行い、スキルやフック、AGENTS.mdへの自動追記は行わない。
+
+```powershell
+code-review-graph install --platform codex --no-skills --no-hooks --no-instructions
+```
+
+MCPでは `repo_root` にこのリポジトリのルートを指定する。まず `get_minimal_context_tool` でグラフの状態を確認し、`query_graph_tool` や `get_impact_radius_tool` で調査範囲を絞る。グラフの結果は補助情報とし、変更前には実際のソースとテストを確認する。Embeddingの作成は任意で、通常の構造検索には不要である。
+
 ## 使用方法
 
 - 起動すると、小窓が開き、タスクトレイに星のアイコンが出る。前回の位置と大きさで開く。保存した位置が、いまのディスプレイに収まらないときは、画面の右端の上に、既定の大きさで開く。

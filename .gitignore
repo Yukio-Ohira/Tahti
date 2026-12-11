@@ -45,3 +45,6 @@ secrets.json
 
 # AI エージェントのローカル設定
 .claude/settings.local.json
+
+# code-review-graph のグラフ・索引などの生成物
+.code-review-graph/
