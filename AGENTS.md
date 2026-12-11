@@ -23,6 +23,8 @@ Tahtiは、個人のタスクを管理するWindows 11向けのデスクトッ�
 | `tests/Tahti.Storage.Tests` | `Tahti.Storage` のテスト（xUnit）。実際のSQLiteのファイルを一時フォルダーに作って確かめる |
 
 - 状態の遷移や並び順の更新のような、要件の規則は、`Tahti.Core` に書き、画面なしでテストする。画面に規則を書かない。
+- 画面からの更新は `ListSession` の `Async` メソッドで行う。更新を呼び出し順に直列化し、SQLiteの保存だけを作業スレッドへ移し、成功後に呼び出し元で一覧を採用する。同期メソッドでUIスレッドを待たせない。
+- メモの未保存入力と保存・確定・破棄の順序は `Tahti.Storage/MemoEditSession` が管理する。画面は文字が変わるたびに入力をメモリに保持し、画面を離れるときは本文を先に隠す。保存中の新しい入力を、古い保存完了で消さない。
 - 設定は、ルートの `Directory.Build.props`（共通のビルド設定）、`Directory.Packages.props`（パッケージの版の一括管理）、`.editorconfig`、`global.json`（SDKの固定）にある。パッケージの版は、csprojに書かず、`Directory.Packages.props` にだけ書く。
 - 警告はエラーとして扱う。警告を `NoWarn` で隠さず、原因を直す。
 

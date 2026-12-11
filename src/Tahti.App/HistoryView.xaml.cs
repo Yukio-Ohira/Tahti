@@ -24,6 +24,7 @@ public partial class HistoryView : UserControl
 {
     private ListSession? session;
     private HistoryFilter filter = HistoryFilter.All;
+    private readonly HashSet<Guid> restoringIds = new();
 
     /// <summary>
     /// 履歴の画面を作る。窓口は <see cref="Attach"/> で渡す。
@@ -38,6 +39,11 @@ public partial class HistoryView : UserControl
     /// 一覧へ戻る操作（「一覧へ戻る」ボタン、Esc）があったときの通知。
     /// </summary>
     public event EventHandler? ReturnRequested;
+
+    /// <summary>
+    /// 履歴の行の「メモ」が押されたときの通知。メモの画面を開くのは、この画面を置いている側が行う（要件2.5）。
+    /// </summary>
+    public event EventHandler<Guid>? MemoRequested;
 
     /// <summary>
     /// 履歴から一覧へタスクを戻したときの通知。一覧は、描き直す必要がある。
@@ -165,21 +171,41 @@ public partial class HistoryView : UserControl
     /// <summary>
     /// 「一覧へ戻す」。窓口を通して保存し、履歴を描き直して、一覧の描き直しを知らせる。
     /// </summary>
-    private void OnRestoreClick(object sender, RoutedEventArgs e)
+    private async void OnRestoreClick(object sender, RoutedEventArgs e)
     {
-        if (session is null || sender is not Button { Tag: Guid id })
+        if (session is null || sender is not Button { Tag: Guid id } button || !restoringIds.Add(id))
         {
             return;
         }
 
-        Window? owner = Window.GetWindow(this);
-        if (owner is not null && OperationRunner.Run(owner, () => session.RestoreToList(id)))
+        button.IsEnabled = false;
+        try
         {
-            TaskRestored?.Invoke(this, EventArgs.Empty);
-        }
+            Window? owner = Window.GetWindow(this);
+            if (owner is not null && await OperationRunner.RunAsync(owner, () => session.RestoreToListAsync(id)))
+            {
+                TaskRestored?.Invoke(this, EventArgs.Empty);
+            }
 
-        // 成功しても失敗しても、履歴は保存済みの状態に合わせて描き直す
-        Refresh();
+            // 成功しても失敗しても、履歴は保存済みの状態に合わせて描き直す
+            Refresh();
+        }
+        finally
+        {
+            restoringIds.Remove(id);
+            button.IsEnabled = true;
+        }
+    }
+
+    /// <summary>
+    /// 履歴の行の「メモ」。メモの画面を開く通知を出す。
+    /// </summary>
+    private void OnMemoClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: Guid id })
+        {
+            MemoRequested?.Invoke(this, id);
+        }
     }
 
     /// <summary>

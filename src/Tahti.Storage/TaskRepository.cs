@@ -26,7 +26,7 @@ public sealed class TaskRepository
     /// <summary>
     /// スキーマの版。保存する項目を足したり変えたりするときに上げる。
     /// </summary>
-    public const int CurrentSchemaVersion = 3;
+    public const int CurrentSchemaVersion = 4;
 
     private readonly string connectionString;
 
@@ -80,8 +80,8 @@ public sealed class TaskRepository
             using SqliteCommand insert = connection.CreateCommand();
             insert.Transaction = transaction;
             insert.CommandText = """
-                INSERT INTO tasks (id, state, project, started_at, completed_at, resume_state, restore_state, sort_order, title, due_date, cancelled_at)
-                VALUES ($id, $state, $project, $startedAt, $completedAt, $resumeState, $restoreState, $sortOrder, $title, $dueDate, $cancelledAt);
+                INSERT INTO tasks (id, state, project, started_at, completed_at, resume_state, restore_state, sort_order, title, due_date, cancelled_at, memo_text, memo_draft)
+                VALUES ($id, $state, $project, $startedAt, $completedAt, $resumeState, $restoreState, $sortOrder, $title, $dueDate, $cancelledAt, $memoText, $memoDraft);
                 """;
             insert.Parameters.AddWithValue("$id", task.Id.ToString("D"));
             insert.Parameters.AddWithValue("$state", (int)task.State);
@@ -89,6 +89,9 @@ public sealed class TaskRepository
             insert.Parameters.AddWithValue("$startedAt", ToText(task.StartedAt));
             insert.Parameters.AddWithValue("$completedAt", ToText(task.CompletedAt));
             insert.Parameters.AddWithValue("$cancelledAt", ToText(task.CancelledAt));
+            // 秘密のメモ（要件2.5）。保存済みの本文と、下書き。メモがなければ NULL
+            insert.Parameters.AddWithValue("$memoText", ToStoredText(task.Memo.SavedText));
+            insert.Parameters.AddWithValue("$memoDraft", (object?)task.Memo.DraftText ?? DBNull.Value);
             insert.Parameters.AddWithValue("$resumeState", ToValue(task.ResumeState));
             insert.Parameters.AddWithValue("$restoreState", ToValue(task.RestoreState));
             insert.Parameters.AddWithValue("$sortOrder", positions.TryGetValue(task.Id, out int position) ? position : DBNull.Value);
@@ -167,7 +170,7 @@ public sealed class TaskRepository
 
         using SqliteCommand select = connection.CreateCommand();
         select.CommandText = """
-            SELECT id, state, project, started_at, completed_at, resume_state, restore_state, sort_order, title, due_date, cancelled_at
+            SELECT id, state, project, started_at, completed_at, resume_state, restore_state, sort_order, title, due_date, cancelled_at, memo_text, memo_draft
             FROM tasks
             ORDER BY sort_order IS NULL, sort_order, id;
             """;
@@ -187,7 +190,9 @@ public sealed class TaskRepository
                     ReadState(reader, 6, "restore_state"),
                     ReadText(reader, 8, "title") ?? string.Empty,
                     ReadDate(reader, 9, "due_date"),
-                    ReadTime(reader, 10, "cancelled_at"));
+                    ReadTime(reader, 10, "cancelled_at"),
+                    ReadText(reader, 11, "memo_text"),
+                    ReadText(reader, 12, "memo_draft"));
                 task = TaskItem.FromSnapshot(snapshot, timeProvider);
             }
             catch (FormatException ex)
@@ -311,7 +316,9 @@ public sealed class TaskRepository
                     sort_order INTEGER NULL,
                     title TEXT NOT NULL DEFAULT '',
                     due_date TEXT NULL,
-                    cancelled_at TEXT NULL
+                    cancelled_at TEXT NULL,
+                    memo_text TEXT NULL,
+                    memo_draft TEXT NULL
                 );
                 """;
             create.ExecuteNonQuery();
@@ -364,6 +371,9 @@ public sealed class TaskRepository
                 case 2:
                     MigrateFromVersion2(connection, transaction);
                     break;
+                case 3:
+                    MigrateFromVersion3(connection, transaction);
+                    break;
                 default:
                     throw new InvalidDataException($"保存したデータの版（{version}）が、このアプリが扱える版（{CurrentSchemaVersion}）より古く、移行の手順がありません。");
             }
@@ -406,6 +416,18 @@ public sealed class TaskRepository
     private static void MigrateFromVersion2(SqliteConnection connection, SqliteTransaction transaction)
     {
         AddColumn(connection, transaction, "ALTER TABLE tasks ADD COLUMN cancelled_at TEXT NULL;");
+    }
+
+    /// <summary>
+    /// 版 3 から版 4 への移行の手順。秘密のメモ（保存済みの本文と下書き）の列を足す（要件2.5）。
+    /// </summary>
+    /// <remarks>
+    /// 既存のタスクは、メモも下書きも NULL（メモなし）になる。版の記録の更新は、呼び出し側が最後に1回行う。
+    /// </remarks>
+    private static void MigrateFromVersion3(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        AddColumn(connection, transaction, "ALTER TABLE tasks ADD COLUMN memo_text TEXT NULL;");
+        AddColumn(connection, transaction, "ALTER TABLE tasks ADD COLUMN memo_draft TEXT NULL;");
     }
 
     /// <summary>
@@ -491,6 +513,14 @@ public sealed class TaskRepository
     /// <summary>
     /// 日時を、往復で変わらない文字列にする。値がなければ NULL。
     /// </summary>
+    /// <summary>
+    /// メモの保存済みの本文を、保存する値にする。空文字は、メモがない（NULL）と同じ扱いで、NULL で保存する。
+    /// </summary>
+    private static object ToStoredText(string text)
+    {
+        return text.Length == 0 ? DBNull.Value : text;
+    }
+
     private static object ToText(DateTimeOffset? value)
     {
         return value is null ? DBNull.Value : value.Value.ToString("O", CultureInfo.InvariantCulture);

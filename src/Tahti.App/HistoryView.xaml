@@ -77,14 +77,20 @@
                         </DockPanel>
                     </StackPanel>
 
-                    <Button Grid.Column="1"
-                            Content="一覧へ戻す"
-                            Style="{StaticResource SoftButton}"
-                            MinWidth="84"
-                            VerticalAlignment="Center"
-                            Margin="6,0,0,0"
-                            Tag="{Binding Id}"
-                            Click="OnRestoreClick" />
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0">
+                        <!-- 秘密のメモを開く（要件2.5: 履歴からも開ける） -->
+                        <Button Content="メモ"
+                                Style="{StaticResource SoftButton}"
+                                MinWidth="48"
+                                Margin="0,0,6,0"
+                                Tag="{Binding Id}"
+                                Click="OnMemoClick" />
+                        <Button Content="一覧へ戻す"
+                                Style="{StaticResource SoftButton}"
+                                MinWidth="84"
+                                Tag="{Binding Id}"
+                                Click="OnRestoreClick" />
+                    </StackPanel>
                 </Grid>
             </Border>
         </DataTemplate>

@@ -19,11 +19,11 @@ internal static class OperationRunner
     /// <param name="owner">メッセージを出す窓。</param>
     /// <param name="operation">実行する操作。</param>
     /// <returns>操作が成功したら true。失敗して理由を出したら false。</returns>
-    public static bool Run(Window owner, Action operation)
+    public static async Task<bool> RunAsync(Window owner, Func<Task> operation)
     {
         try
         {
-            operation();
+            await operation();
             return true;
         }
         catch (ArgumentException ex)

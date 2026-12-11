@@ -13,8 +13,12 @@ namespace Tahti.Storage;
 /// 操作のたびに、一覧を保存する（要件4章）。操作は、一覧の複製に行い、保存に成功したときだけ、複製を表示する一覧にする。
 /// 保存に失敗したら、表示している一覧は操作前のまま残り、例外（<see cref="SaveFailedException"/>）を外へ伝える。画面は理由を出す。失敗を黙って握りつぶさない。
 /// </para>
+/// <para>
+/// 更新は呼び出した順に行う。画面からは、保存中も画面を操作できるように、Async で終わるメソッドを使う。
+/// 同期のメソッドは、それ以前の更新が終わるまで呼び出し元を待たせるため、画面のスレッドからは呼び出さない。
+/// </para>
 /// </remarks>
-public sealed class ListSession
+public sealed partial class ListSession
 {
     private readonly TaskRepository repository;
     private readonly TimeProvider timeProvider;
@@ -65,61 +69,58 @@ public sealed class ListSession
     public HistoryModel History(string query, HistoryFilter filter) => HistoryModel.Create(Board, query, filter, Today, timeZone);
 
     /// <summary>
+    /// 秘密のメモの画面の値を作る（要件2.5）。対象のタスクが一覧（または履歴）にないときは null。
+    /// </summary>
+    /// <param name="id">タスクの識別子。</param>
+    /// <param name="saveFailed">直前の「保存」が失敗したか。</param>
+    public MemoView? Memo(Guid id, bool saveFailed = false)
+    {
+        TaskItem? task = Board.Tasks.FirstOrDefault(item => item.Id == id);
+        return task is null ? null : MemoView.Create(task, saveFailed);
+    }
+
+    /// <summary>
     /// 本文を指定して、新しいタスクを末尾に加え、保存する（要件2.3）。
     /// </summary>
     /// <param name="title">本文。空なら拒否する。</param>
     /// <exception cref="ArgumentException">本文が空のとき。</exception>
     /// <exception cref="SaveFailedException">保存に失敗したとき。一覧は操作前のまま残る。</exception>
-    public void AddTask(string title)
-    {
-        Apply(board =>
-        {
-            board.AddTask(title);
-            return true;
-        });
-    }
+    public void AddTask(string title) => Apply(CreateAddTaskOperation(title));
 
     /// <summary>
     /// 次の操作（行のボタン）を行い、保存する。
     /// </summary>
     /// <param name="id">行のタスクの識別子。</param>
     /// <exception cref="SaveFailedException">保存に失敗したとき。一覧は操作前のまま残る。</exception>
-    public void AdvanceNext(Guid id)
-    {
-        Apply(board =>
-        {
-            board.AdvanceNext(Find(board, id));
-            return true;
-        });
-    }
+    public void AdvanceNext(Guid id) => Apply(CreateAdvanceNextOperation(id));
 
     /// <summary>
     /// 優先順の表示で、1つ上へ動かし、保存する。動かせなければ何もしない。
     /// </summary>
     /// <param name="id">行のタスクの識別子。</param>
     /// <exception cref="SaveFailedException">保存に失敗したとき。一覧は操作前のまま残る。</exception>
-    public void MoveUp(Guid id) => Apply(board => board.MoveUp(Find(board, id)));
+    public void MoveUp(Guid id) => Apply(CreateMoveUpOperation(id));
 
     /// <summary>
     /// 優先順の表示で、1つ下へ動かし、保存する。動かせなければ何もしない。
     /// </summary>
     /// <param name="id">行のタスクの識別子。</param>
     /// <exception cref="SaveFailedException">保存に失敗したとき。一覧は操作前のまま残る。</exception>
-    public void MoveDown(Guid id) => Apply(board => board.MoveDown(Find(board, id)));
+    public void MoveDown(Guid id) => Apply(CreateMoveDownOperation(id));
 
     /// <summary>
     /// 案件ごとの表示で、同じ案件の中で1つ上へ動かし、保存する。動かせなければ何もしない。
     /// </summary>
     /// <param name="id">行のタスクの識別子。</param>
     /// <exception cref="SaveFailedException">保存に失敗したとき。一覧は操作前のまま残る。</exception>
-    public void MoveUpInProject(Guid id) => Apply(board => board.MoveUpInProject(Find(board, id)));
+    public void MoveUpInProject(Guid id) => Apply(CreateMoveUpInProjectOperation(id));
 
     /// <summary>
     /// 案件ごとの表示で、同じ案件の中で1つ下へ動かし、保存する。動かせなければ何もしない。
     /// </summary>
     /// <param name="id">行のタスクの識別子。</param>
     /// <exception cref="SaveFailedException">保存に失敗したとき。一覧は操作前のまま残る。</exception>
-    public void MoveDownInProject(Guid id) => Apply(board => board.MoveDownInProject(Find(board, id)));
+    public void MoveDownInProject(Guid id) => Apply(CreateMoveDownInProjectOperation(id));
 
     /// <summary>
     /// 詳細の「完了」を行い、保存する。着手前は、着手中を経ずに直接完了にする（着手日時は空のまま）。
@@ -132,14 +133,7 @@ public sealed class ListSession
     /// <param name="id">タスクの識別子。</param>
     /// <exception cref="InvalidTaskTransitionException">保留など、直接完了できない状態のとき。</exception>
     /// <exception cref="SaveFailedException">保存に失敗したとき。一覧は操作前のまま残る。</exception>
-    public void CompleteDirectly(Guid id)
-    {
-        Apply(board =>
-        {
-            board.Complete(Find(board, id));
-            return true;
-        });
-    }
+    public void CompleteDirectly(Guid id) => Apply(CreateCompleteDirectlyOperation(id));
 
     /// <summary>
     /// 詳細の「保留」を行い、保存する。優先順の位置は変えない（要件3章）。
@@ -147,14 +141,7 @@ public sealed class ListSession
     /// <param name="id">タスクの識別子。</param>
     /// <exception cref="InvalidTaskTransitionException">保留にできない状態のとき（規則は <see cref="DetailActionRule"/>）。</exception>
     /// <exception cref="SaveFailedException">保存に失敗したとき。一覧は操作前のまま残る。</exception>
-    public void Hold(Guid id)
-    {
-        Apply(board =>
-        {
-            board.Hold(Find(board, id));
-            return true;
-        });
-    }
+    public void Hold(Guid id) => Apply(CreateHoldOperation(id));
 
     /// <summary>
     /// 詳細の「再開」を行い、保存する。保留にする前の状態（着手前または着手中）に戻る。
@@ -162,14 +149,7 @@ public sealed class ListSession
     /// <param name="id">タスクの識別子。</param>
     /// <exception cref="InvalidTaskTransitionException">保留でないとき。</exception>
     /// <exception cref="SaveFailedException">保存に失敗したとき。一覧は操作前のまま残る。</exception>
-    public void Resume(Guid id)
-    {
-        Apply(board =>
-        {
-            board.Resume(Find(board, id));
-            return true;
-        });
-    }
+    public void Resume(Guid id) => Apply(CreateResumeOperation(id));
 
     /// <summary>
     /// 詳細の「中止」を行い、優先順から外して保存する（要件3章）。
@@ -177,14 +157,39 @@ public sealed class ListSession
     /// <param name="id">タスクの識別子。</param>
     /// <exception cref="InvalidTaskTransitionException">中止にできない状態のとき。</exception>
     /// <exception cref="SaveFailedException">保存に失敗したとき。一覧は操作前のまま残る。</exception>
-    public void Cancel(Guid id)
-    {
-        Apply(board =>
-        {
-            board.Cancel(Find(board, id));
-            return true;
-        });
-    }
+    public void Cancel(Guid id) => Apply(CreateCancelOperation(id));
+
+    /// <summary>
+    /// 秘密のメモの下書きを、窓口の一覧に書き込み、保存する（要件2.5）。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 下書きは、編集のたびに保存先へ書き込む。再起動しても、編集中の内容が残るようにするため（要件2.5）。
+    /// 下書きは、保存済みの一覧（一覧の並び、状態、案件）を変えない。
+    /// </para>
+    /// <para>
+    /// 保存に失敗したときは、<see cref="SaveFailedException"/> を外へ伝える。一覧は操作前のままなので、
+    /// 画面は、編集中の文字を保ったまま、同じ操作を再試行できる（要件10章）。
+    /// </para>
+    /// </remarks>
+    /// <param name="id">タスクの識別子。</param>
+    /// <param name="text">編集後の本文。保存済みと同じなら、下書きは作られない。</param>
+    /// <exception cref="SaveFailedException">保存に失敗したとき。</exception>
+    public void EditMemo(Guid id, string text) => Apply(CreateEditMemoOperation(id, text));
+
+    /// <summary>
+    /// 秘密のメモの下書きを保存済みの本文にし、保存する（「保存」、要件2.5）。下書きがなければ、何もしない。
+    /// </summary>
+    /// <param name="id">タスクの識別子。</param>
+    /// <exception cref="SaveFailedException">保存に失敗したとき。下書きは残るので、再試行できる。</exception>
+    public void CommitMemo(Guid id) => Apply(CreateCommitMemoOperation(id));
+
+    /// <summary>
+    /// 秘密のメモの下書きを破棄し、保存する（「下書きを破棄」、要件2.5）。保存済みの本文は変わらない。
+    /// </summary>
+    /// <param name="id">タスクの識別子。</param>
+    /// <exception cref="SaveFailedException">保存に失敗したとき。</exception>
+    public void DiscardMemoDraft(Guid id) => Apply(CreateDiscardMemoDraftOperation(id));
 
     /// <summary>
     /// 履歴の「一覧へ戻す」を行い、保存する（要件2.4、3章）。
@@ -196,14 +201,7 @@ public sealed class ListSession
     /// <param name="id">履歴のタスクの識別子。</param>
     /// <exception cref="InvalidTaskTransitionException">完了でも中止でもないとき（履歴にないタスク）。</exception>
     /// <exception cref="SaveFailedException">保存に失敗したとき。一覧は操作前のまま残る。</exception>
-    public void RestoreToList(Guid id)
-    {
-        Apply(board =>
-        {
-            board.Restore(Find(board, id));
-            return true;
-        });
-    }
+    public void RestoreToList(Guid id) => Apply(CreateRestoreToListOperation(id));
 
     /// <summary>
     /// 詳細で案件を割り当て（または変え）、保存する。優先順の位置は変えない（要件2.3）。
@@ -211,14 +209,7 @@ public sealed class ListSession
     /// <param name="id">タスクの識別子。</param>
     /// <param name="project">案件名。空白だけ、または null は未分類になる。</param>
     /// <exception cref="SaveFailedException">保存に失敗したとき。一覧は操作前のまま残る。</exception>
-    public void AssignProject(Guid id, string? project)
-    {
-        Apply(board =>
-        {
-            board.AssignProject(Find(board, id), project);
-            return true;
-        });
-    }
+    public void AssignProject(Guid id, string? project) => Apply(CreateAssignProjectOperation(id, project));
 
     /// <summary>
     /// 詳細で期限を設定する、または解除（null）して、保存する（要件2.3）。
@@ -226,14 +217,7 @@ public sealed class ListSession
     /// <param name="id">タスクの識別子。</param>
     /// <param name="dueDate">期限。解除するなら null。</param>
     /// <exception cref="SaveFailedException">保存に失敗したとき。一覧は操作前のまま残る。</exception>
-    public void SetDueDate(Guid id, DateOnly? dueDate)
-    {
-        Apply(board =>
-        {
-            board.SetDueDate(Find(board, id), dueDate);
-            return true;
-        });
-    }
+    public void SetDueDate(Guid id, DateOnly? dueDate) => Apply(CreateSetDueDateOperation(id, dueDate));
 
     /// <summary>
     /// 操作を、一覧の複製に行い、保存に成功したときだけ、複製を表示する一覧にする。
@@ -252,16 +236,118 @@ public sealed class ListSession
     /// <exception cref="SaveFailedException">保存に失敗したとき。</exception>
     private void Apply(Func<TaskBoard, bool> operation)
     {
-        TaskBoard copy = Board.Clone();
-        if (!operation(copy))
+        (Task previous, TaskCompletionSource completion) = ReserveOperation();
+        try
         {
-            return;
+            previous.GetAwaiter().GetResult();
+            TaskBoard copy = Board.Clone();
+            if (!operation(copy))
+            {
+                return;
+            }
+
+            // 保存に失敗したら、ここで例外になり、Board は操作前のまま残る
+            repository.Save(copy);
+            Board = copy;
+        }
+        finally
+        {
+            completion.SetResult();
+        }
+    }
+
+    // 同期と非同期で、同じ操作を一覧の複製へ適用する。保存の待ち方だけを変える。
+    private static Func<TaskBoard, bool> CreateAddTaskOperation(string title) => board =>
+    {
+        board.AddTask(title);
+        return true;
+    };
+
+    private static Func<TaskBoard, bool> CreateAdvanceNextOperation(Guid id) => board =>
+    {
+        board.AdvanceNext(Find(board, id));
+        return true;
+    };
+
+    private static Func<TaskBoard, bool> CreateMoveUpOperation(Guid id) => board => board.MoveUp(Find(board, id));
+
+    private static Func<TaskBoard, bool> CreateMoveDownOperation(Guid id) => board => board.MoveDown(Find(board, id));
+
+    private static Func<TaskBoard, bool> CreateMoveUpInProjectOperation(Guid id) => board => board.MoveUpInProject(Find(board, id));
+
+    private static Func<TaskBoard, bool> CreateMoveDownInProjectOperation(Guid id) => board => board.MoveDownInProject(Find(board, id));
+
+    private static Func<TaskBoard, bool> CreateCompleteDirectlyOperation(Guid id) => board =>
+    {
+        board.Complete(Find(board, id));
+        return true;
+    };
+
+    private static Func<TaskBoard, bool> CreateHoldOperation(Guid id) => board =>
+    {
+        board.Hold(Find(board, id));
+        return true;
+    };
+
+    private static Func<TaskBoard, bool> CreateResumeOperation(Guid id) => board =>
+    {
+        board.Resume(Find(board, id));
+        return true;
+    };
+
+    private static Func<TaskBoard, bool> CreateCancelOperation(Guid id) => board =>
+    {
+        board.Cancel(Find(board, id));
+        return true;
+    };
+
+    private static Func<TaskBoard, bool> CreateEditMemoOperation(Guid id, string text) => board =>
+    {
+        Find(board, id).Memo.Edit(text);
+        return true;
+    };
+
+    private static Func<TaskBoard, bool> CreateCommitMemoOperation(Guid id) => board =>
+    {
+        SecretMemo memo = Find(board, id).Memo;
+        if (!memo.HasDraft)
+        {
+            return false;
         }
 
-        // 保存に失敗したら、ここで例外になり、Board は操作前のまま残る
-        repository.Save(copy);
-        Board = copy;
-    }
+        memo.Commit();
+        return true;
+    };
+
+    private static Func<TaskBoard, bool> CreateDiscardMemoDraftOperation(Guid id) => board =>
+    {
+        SecretMemo memo = Find(board, id).Memo;
+        if (!memo.HasDraft)
+        {
+            return false;
+        }
+
+        memo.Discard();
+        return true;
+    };
+
+    private static Func<TaskBoard, bool> CreateRestoreToListOperation(Guid id) => board =>
+    {
+        board.Restore(Find(board, id));
+        return true;
+    };
+
+    private static Func<TaskBoard, bool> CreateAssignProjectOperation(Guid id, string? project) => board =>
+    {
+        board.AssignProject(Find(board, id), project);
+        return true;
+    };
+
+    private static Func<TaskBoard, bool> CreateSetDueDateOperation(Guid id, DateOnly? dueDate) => board =>
+    {
+        board.SetDueDate(Find(board, id), dueDate);
+        return true;
+    };
 
     /// <summary>
     /// 識別子から、一覧のタスクを探す。

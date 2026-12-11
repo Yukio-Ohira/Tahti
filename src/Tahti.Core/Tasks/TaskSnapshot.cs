@@ -17,6 +17,8 @@ namespace Tahti.Core.Tasks;
 /// <param name="Title">本文。空でもよい（v1 のデータから移行したタスクは空になる）。</param>
 /// <param name="DueDate">期限。設定していないときは null。</param>
 /// <param name="CancelledAt">中止した日時。中止のタスクだけが持つ。保存の版 2 以前から移行した中止のタスクでは null のことがある。</param>
+/// <param name="MemoText">秘密のメモの保存済みの本文。メモがなければ null（空として扱う）。</param>
+/// <param name="MemoDraftText">秘密のメモの下書き（保存していない編集）。下書きがなければ null。</param>
 public sealed record TaskSnapshot(
     Guid Id,
     TaskState State,
@@ -27,7 +29,9 @@ public sealed record TaskSnapshot(
     TaskState? RestoreState,
     string Title = "",
     DateOnly? DueDate = null,
-    DateTimeOffset? CancelledAt = null)
+    DateTimeOffset? CancelledAt = null,
+    string? MemoText = null,
+    string? MemoDraftText = null)
 {
     /// <summary>
     /// 値の組み合わせが、状態の遷移の規則に合っていることを確かめる。

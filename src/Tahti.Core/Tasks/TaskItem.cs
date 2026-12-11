@@ -58,6 +58,7 @@ public sealed class TaskItem
             DueDate = snapshot.DueDate,
         };
         task.AssignProject(snapshot.Project);
+        task.Memo = SecretMemo.FromSnapshot(snapshot.MemoText, snapshot.MemoDraftText);
         return task;
     }
 
@@ -67,7 +68,10 @@ public sealed class TaskItem
     /// <returns>保存する値。</returns>
     public TaskSnapshot ToSnapshot()
     {
-        return new TaskSnapshot(Id, State, Project, StartedAt, CompletedAt, ResumeState, RestoreState, Title, DueDate, CancelledAt);
+        return new TaskSnapshot(
+            Id, State, Project, StartedAt, CompletedAt, ResumeState, RestoreState, Title, DueDate, CancelledAt,
+            MemoText: Memo.SavedText,
+            MemoDraftText: Memo.DraftText);
     }
 
     /// <summary>
@@ -122,6 +126,16 @@ public sealed class TaskItem
     /// 期限。任意入力で、設定していないときは null（要件2.3）。通知はしない。
     /// </summary>
     public DateOnly? DueDate { get; private set; }
+
+    /// <summary>
+    /// 秘密のメモ（要件2.5）。保存済みの本文と、保存していない下書きを持つ。
+    /// </summary>
+    /// <remarks>
+    /// 一覧と履歴の値には含めない。メモの画面と、保存だけが使う（要件2.2、2.4、2.6）。
+    /// 値を変えるのは、<see cref="SecretMemo"/> の操作（編集、保存、破棄）を通す。
+    /// </remarks>
+    public SecretMemo Memo { get; private set; } = SecretMemo.FromSaved(null);
+
 
     /// <summary>
     /// 本文を変える。前後の空白を取り除く。空になる変更は拒否する。

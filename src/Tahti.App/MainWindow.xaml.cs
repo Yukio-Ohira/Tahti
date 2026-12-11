@@ -19,7 +19,7 @@ namespace Tahti.App;
 /// </para>
 /// <para>
 /// ×ボタンは小窓を隠すだけにする（要件2.1）。小窓を閉じるのは、アプリを終了するときだけで、
-/// そのときは <see cref="PrepareToExit"/> を先に呼ぶ。
+/// そのときは <see cref="PrepareToExitAsync"/> を先に呼ぶ。
 /// </para>
 /// </remarks>
 public partial class MainWindow : Window
@@ -31,6 +31,18 @@ public partial class MainWindow : Window
 
     // アプリを終了するとき true。×ボタンで隠す動作を止め、小窓を実際に閉じる
     private bool exiting;
+
+    // 保存中も窓は操作できる。更新とその再描画だけを直列化し、後から始めた操作で先の更新を上書きしない。
+    private Task operationTail = Task.CompletedTask;
+    private readonly HashSet<Guid> operatingIds = new();
+    private bool registering;
+    private long inputRevision;
+    private bool preparingToExit;
+    private bool mustExit;
+    private Task<bool>? exitPreparation;
+
+    // 結合の更新や再描画で起きた欄のイベントを、利用者による新しい入力として保存しない。
+    private bool updatingFields;
 
     // 詳細を展開している行の識別子。描き直しをまたいで保つ（要件8章: 行の中で展開する）
     private readonly HashSet<Guid> expandedIds = new();
@@ -54,6 +66,11 @@ public partial class MainWindow : Window
         HistoryPanel.Attach(session);
         HistoryPanel.ReturnRequested += (_, _) => ShowList();
         HistoryPanel.TaskRestored += (_, _) => Refresh();
+        HistoryPanel.MemoRequested += (_, id) => ShowMemo(id);
+
+        // 秘密のメモの面。戻る操作（「一覧へ戻る」ボタン、Esc）と、フォーカスを失ったときの扱い（要件2.5）
+        MemoPanelHost.BackRequested += (_, _) => ShowList();
+        Deactivated += OnWindowDeactivated;
 
         Refresh();
 
@@ -100,12 +117,92 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// アプリを終了する前に呼ぶ。位置と大きさを保存し、×ボタンで隠す動作を止める。
+    /// アプリを終了する前の準備。編集中のメモを、下書きとして保存先へ書く。
     /// </summary>
-    public void PrepareToExit()
+    /// <remarks>
+    /// 保存に失敗したときの扱いは、終了を止められるかで分ける（レビュー R-006）。
+    /// 止められる（トレイの「終了」など）ときは、終了を確定せず、<c>false</c> を返す。呼び出し側は、終了を取りやめ、利用者に伝える。
+    /// 止められない（Windows のサインアウト、シャットダウン）ときは、OS の操作を妨げないため、そのまま終了する。
+    /// 保存に失敗した編集内容は、その時点で保存先に残せない（この限界は、要件上の制約として記録する）。
+    /// </remarks>
+    /// <param name="canCancel">終了を取りやめられるか。</param>
+    /// <returns>終了してよいなら true。保存に失敗したまま終了を止めるときは false。</returns>
+    public Task<bool> PrepareToExitAsync(bool canCancel)
     {
-        placement.Save();
-        exiting = true;
+        // 終了待ちの途中で OS から終了要求が来た場合は、先行する通常終了より優先する。
+        mustExit |= !canCancel;
+        if (exitPreparation is not null)
+        {
+            return exitPreparation;
+        }
+
+        if (exiting)
+        {
+            return Task.FromResult(true);
+        }
+
+        // 完了が同期的に返る場合も含め、重ねて来た終了要求には、同じ処理の結果を返す。
+        var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        exitPreparation = completion.Task;
+        _ = CompleteExitPreparationAsync(canCancel, completion);
+        return completion.Task;
+    }
+
+    private async Task CompleteExitPreparationAsync(bool canCancel, TaskCompletionSource<bool> completion)
+    {
+        preparingToExit = true;
+        try
+        {
+            // メモ本文は保存を待たず先に隠す。保存を待つ間に、新しい編集は受け付けない。
+            if (MemoPanelHost.Visibility == Visibility.Visible)
+            {
+                MemoPanelHost.TakePendingEdit();
+            }
+
+            MemoPanelHost.Visibility = Visibility.Collapsed;
+            HistoryPanel.Visibility = Visibility.Collapsed;
+            ListPanel.Visibility = Visibility.Visible;
+            ListPanel.IsEnabled = false;
+            HistoryPanel.IsEnabled = false;
+            MemoPanelHost.IsEnabled = false;
+
+            (Task previous, TaskCompletionSource turn) = ReserveOperation();
+            await previous;
+            try
+            {
+                bool saved = await MemoPanelHost.FlushAllPendingEditsAsync();
+                await session.WaitForPendingOperationsAsync();
+                if (!saved && canCancel && !mustExit)
+                {
+                    completion.SetResult(false);
+                    return;
+                }
+
+                placement.Save();
+                exiting = true;
+                completion.SetResult(true);
+            }
+            finally
+            {
+                turn.SetResult();
+            }
+        }
+        catch (Exception ex)
+        {
+            completion.SetException(ex);
+        }
+        finally
+        {
+            preparingToExit = false;
+            if (!exiting)
+            {
+                ListPanel.IsEnabled = true;
+                HistoryPanel.IsEnabled = true;
+                MemoPanelHost.IsEnabled = true;
+                mustExit = false;
+                exitPreparation = null;
+            }
+        }
     }
 
     /// <summary>
@@ -116,7 +213,18 @@ public partial class MainWindow : Window
     {
         if (!exiting)
         {
-            // 隠す前に、位置と大きさを保存する。次に前面に出したときも、起動し直したときも、同じ場所に出る
+            // 隠すことを最優先にする（要件2.5、レビュー R-007）。メモの編集は取り出して、面を閉じ、保存は後回しにする。
+            // 保存先が遅くても、本文は先に隠れる。失敗しても隠す（×は隠すだけの操作）。失敗した編集は、メモの面が保持し、次に開いたときに出す（要件10章）
+            Guid? takenId = MemoPanelHost.Visibility == Visibility.Visible ? MemoPanelHost.TakePendingEdit() : null;
+            MemoPanelHost.Visibility = Visibility.Collapsed;
+            HistoryPanel.Visibility = Visibility.Collapsed;
+            ListPanel.Visibility = Visibility.Visible;
+            if (takenId is { } id)
+            {
+                MemoPanelHost.ScheduleFlush(id);
+            }
+
+            // 位置と大きさの保存は、ファイルへの小さな書き込みなので、隠した後に行う。次に前面に出したときも、同じ場所に出る
             placement.Save();
             e.Cancel = true;
             Hide();
@@ -213,6 +321,51 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
+    /// 「メモ」ボタン（一覧の詳細）。対象のタスクのメモを開く（要件2.5）。
+    /// </summary>
+    private void OnMemoClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: Guid id })
+        {
+            ShowMemo(id);
+        }
+    }
+
+    /// <summary>
+    /// メモの面を出す。対象のタスクが一覧（履歴を含む）にないときは、何もしない。
+    /// </summary>
+    private void ShowMemo(Guid id)
+    {
+        // 面を表示してから開く。表示される前の部品には、フォーカスを置けないため（履歴の面と同じ順序）
+        ListPanel.Visibility = Visibility.Collapsed;
+        HistoryPanel.Visibility = Visibility.Collapsed;
+        MemoPanelHost.Visibility = Visibility.Visible;
+
+        if (!MemoPanelHost.Open(session, id))
+        {
+            // 対象のタスクがない（一覧にも履歴にもない）ときは、一覧へ戻す
+            ShowList();
+        }
+    }
+
+    /// <summary>
+    /// 小窓がフォーカスを失ったとき（別のアプリや窓が前面になったとき）。
+    /// メモの画面が出ているときは、本文を隠して一覧へ戻す（要件2.5）。
+    /// </summary>
+    /// <remarks>
+    /// 人に画面を見せている最中に、開いたままのメモが見えるのを防ぐためである。
+    /// 編集中の内容はメモリに保持してあり、隠した後に非同期で下書きとして保存する。
+    /// 検知は、窓の Deactivated（別の窓が前面になった直後に発火することを、実機で確かめた）を使う。
+    /// </remarks>
+    private void OnWindowDeactivated(object? sender, EventArgs e)
+    {
+        if (MemoPanelHost.Visibility == Visibility.Visible)
+        {
+            ShowList();
+        }
+    }
+
+    /// <summary>
     /// 一覧の面へ戻す（「一覧へ戻る」ボタン、Esc）。履歴の面を隠し、一覧の面を出す。
     /// </summary>
     /// <remarks>
@@ -221,8 +374,25 @@ public partial class MainWindow : Window
     /// </remarks>
     private void ShowList()
     {
+        // メモの面が出ていたら、編集中の内容を、未保存の編集として取り出す（速い。ディスクには触れない）。
+        // メモの面を閉じる経路は、Esc、「一覧へ戻る」、別の窓が前面になる、小窓を隠す、終了と、いくつもある。
+        // 面を隠しても論理フォーカスは変わらず、欄の LostFocus は起きない。そのため、特定のイベントには頼らず、
+        // 面を閉じるこの関数の中で、必ず取り出す。どの経路でも、ここを通る（要件2.5、レビュー R-001）
+        bool memoWasOpen = MemoPanelHost.Visibility == Visibility.Visible;
+        Guid? takenId = memoWasOpen ? MemoPanelHost.TakePendingEdit() : null;
+
+        // 本文を隠すのが最優先（要件2.5）。保存より先に、面を切り替える
         HistoryPanel.Visibility = Visibility.Collapsed;
+        MemoPanelHost.Visibility = Visibility.Collapsed;
         ListPanel.Visibility = Visibility.Visible;
+
+        // 保存は、画面を隠したあとに行う。保存先がロックされているときなど、保存が遅いあいだ、本文が出たままになるのを防ぐ
+        // （レビュー R-001 の回帰）。実際のディスク書き込みは別スレッドで行い、非アクティブ化や描画を妨げない
+        // 書く対象は、取り出したタスクの識別子で決める。書くときに表示しているタスクには頼らない（レビュー R-001 の再回帰）
+        if (takenId is { } id)
+        {
+            MemoPanelHost.ScheduleFlush(id);
+        }
     }
 
     /// <summary>
@@ -248,6 +418,7 @@ public partial class MainWindow : Window
     /// </summary>
     private void OnInputTextChanged(object sender, TextChangedEventArgs e)
     {
+        inputRevision++;
         InputHint.Visibility = InputBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -263,7 +434,7 @@ public partial class MainWindow : Window
     /// 何をするかの判定は <see cref="InputKeyRule"/> が行う。ここでは、キーの状態を渡し、結果に従うだけにする。
     /// </para>
     /// </remarks>
-    private void OnInputKeyDown(object sender, KeyEventArgs e)
+    private async void OnInputKeyDown(object sender, KeyEventArgs e)
     {
         // 日本語入力（IME）が処理中のキーは、Key.ImeProcessed として届く
         bool imeProcessing = e.Key == Key.ImeProcessed;
@@ -276,7 +447,7 @@ public partial class MainWindow : Window
             case InputKeyAction.Register:
                 // 既定の改行は止める（AcceptsReturn が true のため、止めないと改行される）
                 e.Handled = true;
-                RegisterInput();
+                await RegisterInputAsync();
                 break;
 
             case InputKeyAction.InsertNewLine:
@@ -289,28 +460,38 @@ public partial class MainWindow : Window
     /// <summary>
     /// 入力欄の本文を、タスクとして登録する。本文が空なら何もしない。登録できたら入力欄を空にする。
     /// </summary>
-    private void RegisterInput()
+    private async Task RegisterInputAsync()
     {
-        if (InputBox.Text.Trim().Length == 0)
+        if (registering || preparingToExit || InputBox.Text.Trim().Length == 0)
         {
             return;
         }
 
         string title = InputBox.Text;
-        if (RunOperation(() => session.AddTask(title)))
+        long submittedRevision = inputRevision;
+        registering = true;
+        try
         {
-            InputBox.Clear();
+            if (await RunOperationAsync(() => session.AddTaskAsync(title)) && inputRevision == submittedRevision)
+            {
+                // 保存を待つ間に入力された、次のタスクの本文は消さない。
+                InputBox.Clear();
+            }
+        }
+        finally
+        {
+            registering = false;
         }
     }
 
     /// <summary>
     /// 行の次の操作（着手、完了、再開）を行う。
     /// </summary>
-    private void OnNextClick(object sender, RoutedEventArgs e)
+    private async void OnNextClick(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: Guid id })
+        if (sender is Button { Tag: Guid id } button)
         {
-            RunOperation(() => session.AdvanceNext(id));
+            await RunOperationAsync(() => session.AdvanceNextAsync(id), id, button);
         }
     }
 
@@ -323,13 +504,54 @@ public partial class MainWindow : Window
     /// 入力の不備（本文が空など）も、理由を出して止める。どちらの場合も、プロセスは落とさない。
     /// </remarks>
     /// <param name="operation">実行する操作。</param>
+    /// <param name="id">操作する行。保存中の同じ行への重複操作を防ぐ。</param>
+    /// <param name="source">保存中だけ無効にする、操作元の部品。</param>
     /// <returns>操作が成功したら true。</returns>
-    private bool RunOperation(Action operation)
+    private async Task<bool> RunOperationAsync(Func<Task> operation, Guid? id = null, Control? source = null)
     {
-        // 成功しても失敗しても描き直す。失敗したときは、一覧は操作前のままなので、入力欄などの表示を保存済みの値へ戻すことになる
-        bool succeeded = OperationRunner.Run(this, operation);
-        Refresh();
-        return succeeded;
+        if (preparingToExit || (id is { } taskId && !operatingIds.Add(taskId)))
+        {
+            return false;
+        }
+
+        if (source is not null)
+        {
+            source.IsEnabled = false;
+        }
+
+        (Task previous, TaskCompletionSource turn) = ReserveOperation();
+        await previous;
+        try
+        {
+            bool succeeded = await OperationRunner.RunAsync(this, operation);
+            // 保存中に別の欄へ入力した文字も、再描画をまたいで残す。
+            Refresh();
+            return succeeded;
+        }
+        finally
+        {
+            turn.SetResult();
+            if (id is { } finishedId)
+            {
+                operatingIds.Remove(finishedId);
+            }
+
+            if (source is not null)
+            {
+                source.IsEnabled = true;
+            }
+        }
+    }
+
+    /// <summary>
+    /// UI スレッドから来た更新を、呼び出し順に予約する。失敗しても次の操作へ進めるため、完了通知は成功だけを返す。
+    /// </summary>
+    private (Task Previous, TaskCompletionSource Completion) ReserveOperation()
+    {
+        Task previous = operationTail;
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        operationTail = completion.Task;
+        return (previous, completion);
     }
 
     /// <summary>
@@ -371,7 +593,7 @@ public partial class MainWindow : Window
     /// <summary>
     /// 行メニューの「上へ」「下へ」を、現在の表示に合わせて実行する。
     /// </summary>
-    private void OnMoveMenuClick(object sender, RoutedEventArgs e)
+    private async void OnMoveMenuClick(object sender, RoutedEventArgs e)
     {
         if (sender is not MenuItem { Tag: Guid id } item)
         {
@@ -381,30 +603,39 @@ public partial class MainWindow : Window
         bool up = (string)item.Header == "上へ";
         if (view == ListViewMode.Priority)
         {
-            RunOperation(() => { if (up) { session.MoveUp(id); } else { session.MoveDown(id); } });
+            await RunOperationAsync(() => up ? session.MoveUpAsync(id) : session.MoveDownAsync(id), id, item);
         }
         else
         {
-            RunOperation(() => { if (up) { session.MoveUpInProject(id); } else { session.MoveDownInProject(id); } });
+            await RunOperationAsync(() => up ? session.MoveUpInProjectAsync(id) : session.MoveDownInProjectAsync(id), id, item);
         }
     }
 
     /// <summary>
     /// 一覧を、表示の値から描き直す。操作のたびに呼ぶ。
     /// </summary>
-    private void Refresh()
+    private void Refresh(IReadOnlyList<EditorSnapshot>? fieldsToRestore = null)
     {
         // 作り直すと、フォーカスを持つ欄も作り直されて、フォーカスが画面の先頭へ飛ぶ。
         // 作り直す前に、いまフォーカスを持つ欄（行と欄の名前）を覚え、作り直したあとに、同じ欄へ戻す（レビュー R-005）
         (Guid Id, string Name)? focused = CaptureFocusedField();
-
-        RebuildRows();
-
-        if (focused is { } target)
+        IReadOnlyList<EditorSnapshot> fields = fieldsToRestore ?? CaptureEditableFields();
+        updatingFields = true;
+        try
         {
-            // 描き直した部品が使えるようになってから、フォーカスを戻す
+            RebuildRows();
             UpdateLayout();
-            FindNamedElement(this, target.Id, target.Name)?.Focus();
+            if (focused is { } target)
+            {
+                // 描き直した部品が使えるようになってから、フォーカスを戻す
+                FindNamedElement(this, target.Id, target.Name)?.Focus();
+            }
+
+            RestoreEditableFields(fields);
+        }
+        finally
+        {
+            updatingFields = false;
         }
     }
 
@@ -453,6 +684,81 @@ public partial class MainWindow : Window
 
         return null;
     }
+
+    /// <summary>
+    /// 一覧の編集欄の文字と選択範囲を取り出す。ディスク書き込みを待つ間の入力を、描き直しで失わないために使う。
+    /// </summary>
+    private List<EditorSnapshot> CaptureEditableFields()
+    {
+        var fields = new List<EditorSnapshot>();
+        Capture(this);
+        return fields;
+
+        void Capture(DependencyObject root)
+        {
+            if (root is FrameworkElement { Tag: Guid id } element && element.Name is "ProjectBox" or "DueBox")
+            {
+                TextBox? editor = FindTextEditor(element);
+                string text = element is ComboBox project ? project.Text : ((TextBox)element).Text;
+                fields.Add(new EditorSnapshot(id, element.Name, text, editor?.SelectionStart ?? 0, editor?.SelectionLength ?? 0));
+                return;
+            }
+
+            int count = System.Windows.Media.VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < count; i++)
+            {
+                Capture(System.Windows.Media.VisualTreeHelper.GetChild(root, i));
+            }
+        }
+    }
+
+    /// <summary>
+    /// 編集欄を取り出した文字へ戻す。SetCurrentValue で、保存済みの値への結合も維持する。
+    /// </summary>
+    private void RestoreEditableFields(IEnumerable<EditorSnapshot> fields)
+    {
+        foreach (EditorSnapshot field in fields)
+        {
+            FrameworkElement? element = FindNamedElement(this, field.Id, field.Name);
+            if (element is ComboBox project)
+            {
+                project.SetCurrentValue(ComboBox.TextProperty, field.Text);
+            }
+            else if (element is TextBox due)
+            {
+                due.SetCurrentValue(TextBox.TextProperty, field.Text);
+            }
+
+            TextBox? editor = element is not null ? FindTextEditor(element) : null;
+            if (editor is not null)
+            {
+                int start = Math.Min(field.SelectionStart, editor.Text.Length);
+                editor.Select(start, Math.Min(field.SelectionLength, editor.Text.Length - start));
+            }
+        }
+    }
+
+    private static TextBox? FindTextEditor(DependencyObject root)
+    {
+        if (root is TextBox editor)
+        {
+            return editor;
+        }
+
+        int count = System.Windows.Media.VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            TextBox? found = FindTextEditor(System.Windows.Media.VisualTreeHelper.GetChild(root, i));
+            if (found is not null)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+
+    private sealed record EditorSnapshot(Guid Id, string Name, string Text, int SelectionStart, int SelectionLength);
 
     /// <summary>
     /// 一覧の行を、表示の値から作り直す。
@@ -525,54 +831,54 @@ public partial class MainWindow : Window
     /// <summary>
     /// 詳細の「保留」。窓口を通して保存し、描き直す。
     /// </summary>
-    private void OnHoldClick(object sender, RoutedEventArgs e)
+    private async void OnHoldClick(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: Guid id })
+        if (sender is Button { Tag: Guid id } button)
         {
-            RunOperation(() => session.Hold(id));
+            await RunOperationAsync(() => session.HoldAsync(id), id, button);
         }
     }
 
     /// <summary>
     /// 詳細の「再開」。窓口を通して保存し、描き直す。
     /// </summary>
-    private void OnResumeClick(object sender, RoutedEventArgs e)
+    private async void OnResumeClick(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: Guid id })
+        if (sender is Button { Tag: Guid id } button)
         {
-            RunOperation(() => session.Resume(id));
+            await RunOperationAsync(() => session.ResumeAsync(id), id, button);
         }
     }
 
     /// <summary>
     /// 詳細の「完了」（直接完了）。窓口を通して保存し、描き直す。完了したタスクは一覧から外れる。
     /// </summary>
-    private void OnCompleteClick(object sender, RoutedEventArgs e)
+    private async void OnCompleteClick(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: Guid id })
+        if (sender is Button { Tag: Guid id } button)
         {
             // 詳細の「完了」は、着手前からでも直接完了する（要件3章、8章）。行の次の操作（AdvanceNext）とは別の入口
-            RunOperation(() => session.CompleteDirectly(id));
+            await RunOperationAsync(() => session.CompleteDirectlyAsync(id), id, button);
         }
     }
 
     /// <summary>
     /// 詳細の「中止」。窓口を通して保存し、描き直す。中止したタスクは一覧から外れる。
     /// </summary>
-    private void OnCancelClick(object sender, RoutedEventArgs e)
+    private async void OnCancelClick(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: Guid id })
+        if (sender is Button { Tag: Guid id } button)
         {
-            RunOperation(() => session.Cancel(id));
+            await RunOperationAsync(() => session.CancelAsync(id), id, button);
         }
     }
 
     /// <summary>
     /// 詳細の案件の選択（既存の案件を選んだとき）。窓口を通して保存し、描き直す。優先順の位置は変えない（要件2.3）。
     /// </summary>
-    private void OnProjectSelectionChanged(object sender, SelectionChangedEventArgs e)
+    private async void OnProjectSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (sender is not ComboBox { Tag: Guid id } box || box.SelectedItem is not string selected)
+        if (updatingFields || preparingToExit || sender is not ComboBox { Tag: Guid id } box || box.SelectedItem is not string selected)
         {
             return;
         }
@@ -590,7 +896,7 @@ public partial class MainWindow : Window
 
         // ドロップダウンから候補を選んだ。その案件名を保存する。編集欄の文字は、選んだ値に揃える
         box.Text = selected;
-        CommitProject(box, id);
+        await CommitProjectAsync(box, id);
     }
 
     /// <summary>
@@ -621,12 +927,12 @@ public partial class MainWindow : Window
     /// <summary>
     /// 案件の編集欄で Enter を押したとき、入力した文字を案件として保存する（レビュー R-003）。
     /// </summary>
-    private void OnProjectKeyDown(object sender, KeyEventArgs e)
+    private async void OnProjectKeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Enter && sender is ComboBox { Tag: Guid id } box)
         {
             e.Handled = true;
-            CommitProject(box, id);
+            await CommitProjectAsync(box, id);
         }
     }
 
@@ -635,7 +941,7 @@ public partial class MainWindow : Window
     /// </summary>
     private void OnProjectLostFocus(object sender, RoutedEventArgs e)
     {
-        if (sender is ComboBox { Tag: Guid id } box)
+        if (!updatingFields && !preparingToExit && sender is ComboBox { Tag: Guid id })
         {
             // LostFocus の最中は、フォーカスがまだ移動の途中である。ここで保存して一覧を作り直すと、移動先の欄が消え、
             // フォーカスが画面の先頭へ飛ぶ（Tab の実機で確認。レビュー R-005）。移動が終わってから、保存する。
@@ -643,7 +949,7 @@ public partial class MainWindow : Window
             // 遅らせた処理では、いまの画面にある同じ行の案件欄を探し直して、その文字を使う（レビュー R-005 の回帰）
             Dispatcher.BeginInvoke(
                 System.Windows.Threading.DispatcherPriority.Input,
-                new Action(() => CommitCurrentProject(id)));
+                new Action(async () => await CommitCurrentProjectAsync(id)));
         }
     }
 
@@ -655,7 +961,7 @@ public partial class MainWindow : Window
     /// 読むと、古い値を保存して、再描画と保存を繰り返してしまう（レビュー R-005 の回帰）。そのため、欄は探し直す。
     /// </remarks>
     /// <param name="id">行の識別子。</param>
-    private void CommitCurrentProject(Guid id)
+    private async Task CommitCurrentProjectAsync(Guid id)
     {
         if (FindNamedElement(this, id, "ProjectBox") is not ComboBox current)
         {
@@ -670,7 +976,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        CommitProject(current, id);
+        await CommitProjectAsync(current, id);
     }
 
     /// <summary>
@@ -679,8 +985,13 @@ public partial class MainWindow : Window
     /// </summary>
     /// <param name="box">案件の編集欄。</param>
     /// <param name="id">タスクの識別子。</param>
-    private void CommitProject(ComboBox box, Guid id)
+    private async Task CommitProjectAsync(ComboBox box, Guid id)
     {
+        if (updatingFields || preparingToExit)
+        {
+            return;
+        }
+
         // 確定する操作（Enter、欄から離れる、候補を選ぶ）なので、入力の途中ではなくなる
         if (typingProjectId == id)
         {
@@ -688,51 +999,65 @@ public partial class MainWindow : Window
         }
 
         // 編集欄の文字は前後の空白を除いて渡す。空なら未分類（null）になる
-        string? text = box.Text?.Trim();
+        string submittedText = box.Text;
+        string? text = submittedText.Trim();
         string? project = string.IsNullOrEmpty(text) ? null : text;
 
         TaskItem? current = session.Board.Tasks.FirstOrDefault(task => task.Id == id);
-        if (current is null || current.Project == project)
+        if (current is null)
         {
-            // 一覧にない、または値が変わっていないときは、保存しない
+            // 一覧にないときは保存しない。同じ値かどうかは、先行する保存が済んでから判定する。
             return;
         }
 
         // 案件の変更は、並びを変えない（優先順の位置のまま入る）。一覧全体を作り直さず、その行だけ更新する（レビュー R-005）。
         // 見出しが変わる場合（案件ごとの表示で見出しの名前や順が変わる）だけ、一覧を作り直す
-        if (!ApplyWithoutRebuild(() => session.AssignProject(id, project), id))
-        {
-            Refresh();
-        }
+        await ApplyWithoutRebuildAsync(
+            () => session.Board.Tasks.FirstOrDefault(task => task.Id == id)?.Project == project
+                ? Task.CompletedTask
+                : session.AssignProjectAsync(id, project),
+            id,
+            "ProjectBox",
+            submittedText);
     }
 
     /// <summary>
     /// 詳細の期限の入力欄から、フォーカスが離れたとき。入力を yyyy-MM-dd として読み、窓口を通して保存する。
     /// 空なら期限を解除する。読めない形式は、理由を出して元に戻す。
     /// </summary>
-    private void OnDueLostFocus(object sender, RoutedEventArgs e)
+    private async void OnDueLostFocus(object sender, RoutedEventArgs e)
     {
-        if (sender is not TextBox { Tag: Guid id } box)
+        if (updatingFields || preparingToExit || sender is not TextBox { Tag: Guid id } box)
         {
             return;
         }
 
         // 読み方の規則は Core（DueDateInput）が決める。画面は結果に従うだけ
-        DueDateInputResult result = DueDateInput.Parse(box.Text);
+        string submittedText = box.Text;
+        DueDateInputResult result = DueDateInput.Parse(submittedText);
         if (!result.IsValid)
         {
             MessageBox.Show(this, "期限は yyyy-MM-dd の形（例: 2026-12-10）で入力してください。", "Tahti", MessageBoxButton.OK, MessageBoxImage.Warning);
-            Refresh();
+            List<EditorSnapshot> fields = CaptureEditableFields()
+                .Where(field => field.Id != id || field.Name != "DueBox")
+                .ToList();
+            updatingFields = true;
+            try
+            {
+                RestoreRow(id);
+                RestoreEditableFields(fields);
+            }
+            finally
+            {
+                updatingFields = false;
+            }
+
             return;
         }
 
         // 期限は並びを変えない。一覧全体を作り直さず、この行だけを更新する（レビュー R-004）。
         // 作り直すと、次の欄へ移ろうとしたフォーカスが失われるため
-        bool saved = ApplyWithoutRebuild(() => session.SetDueDate(id, result.Date), id);
-        if (!saved)
-        {
-            Refresh();
-        }
+        await ApplyWithoutRebuildAsync(() => session.SetDueDateAsync(id, result.Date), id, "DueBox", submittedText);
     }
 
     /// <summary>
@@ -740,40 +1065,63 @@ public partial class MainWindow : Window
     /// </summary>
     /// <param name="operation">窓口の操作。</param>
     /// <param name="id">更新する行の識別子。</param>
-    /// <returns>操作が成功し、行を更新できたら true。失敗したら false（この場合は、呼び出し側が一覧を描き直す）。</returns>
-    private bool ApplyWithoutRebuild(Action operation, Guid id)
+    /// <param name="fieldName">保存する欄の名前。</param>
+    /// <param name="submittedText">保存を始めたときの欄の文字。</param>
+    private async Task ApplyWithoutRebuildAsync(Func<Task> operation, Guid id, string fieldName, string submittedText)
     {
-        ListScreenModel before = session.Model(view);
+        if (preparingToExit)
+        {
+            return;
+        }
+
+        (Task previous, TaskCompletionSource turn) = ReserveOperation();
+        await previous;
         try
         {
-            operation();
-        }
-        catch (SaveFailedException)
-        {
-            // 保存に失敗した。窓口の一覧は操作前のまま（保存済みの値）。
-            // 編集欄に残った入力を、保存済みの値に戻す。一覧全体は作り直さず、この行だけを戻すので、フォーカスは移動先に残る（レビュー R-004 の回帰）
-            RestoreRow(id);
-            MessageBox.Show(this, "一覧を保存できませんでした。操作は取り消されました。もう一度お試しください。", "Tahti", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return true;
-        }
+            ListScreenModel before = session.Model(view);
+            bool failed = false;
+            try
+            {
+                await operation();
+            }
+            catch (SaveFailedException)
+            {
+                failed = true;
+            }
 
-        ListScreenModel after = session.Model(view);
-        RowChange change = RowChangeRule.Between(before, after);
-        if (change.RebuildList)
-        {
-            return false;
-        }
+            // 送信した文字が今もそのままなら、保存結果を表示する。保存中に書き換えた文字は残す。
+            List<EditorSnapshot> fields = CaptureEditableFields()
+                .Where(field => field.Id != id || field.Name != fieldName || field.Text != submittedText)
+                .ToList();
+            ListScreenModel after = session.Model(view);
+            RowChange change = RowChangeRule.Between(before, after);
+            if (change.RebuildList || FindRowView(id) is null || FindRow(id) is null)
+            {
+                Refresh(fields);
+            }
+            else
+            {
+                updatingFields = true;
+                try
+                {
+                    RestoreRow(id);
+                    RestoreEditableFields(fields);
+                }
+                finally
+                {
+                    updatingFields = false;
+                }
+            }
 
-        // 並びが変わらないので、この行の表示だけを新しい値にする
-        RowView? target = FindRowView(id);
-        ListRow? row = FindRow(id);
-        if (target is null || row is null)
-        {
-            return false;
+            if (failed)
+            {
+                MessageBox.Show(this, "一覧を保存できませんでした。操作は取り消されました。もう一度お試しください。", "Tahti", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         }
-
-        target.Update(row, MakeDetail(id));
-        return true;
+        finally
+        {
+            turn.SetResult();
+        }
     }
 
     /// <summary>
@@ -805,7 +1153,7 @@ public partial class MainWindow : Window
         TextBox? dueBox = FindDueBox(this, id);
         if (dueBox is not null && target is not null)
         {
-            dueBox.Text = target.DueInput;
+            dueBox.SetCurrentValue(TextBox.TextProperty, target.DueInput);
         }
     }
 

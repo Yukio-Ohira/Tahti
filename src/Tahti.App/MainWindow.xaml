@@ -128,6 +128,9 @@
                         <Button Content="中止" Style="{StaticResource SoftButton}" Margin="0,0,6,0"
                                 Visibility="{Binding CanCancel, Converter={StaticResource BoolToVisibility}}"
                                 Tag="{Binding Id}" Click="OnCancelClick" />
+                        <!-- 秘密のメモを開く（要件2.5）。どの状態でも出す。メモの有無は示さない -->
+                        <Button Content="メモ" Style="{StaticResource SoftButton}" Margin="0,0,6,0"
+                                Tag="{Binding Id}" Click="OnMemoClick" />
                     </WrapPanel>
 
                     <!-- 案件の選択（既存の案件から選ぶ。新しい名前は下の欄に入力する） -->
@@ -284,5 +287,8 @@
 
         <!-- 履歴の面。開くまでは隠しておく -->
         <local:HistoryView x:Name="HistoryPanel" Visibility="Collapsed" />
+
+        <!-- 秘密のメモの面（要件2.5）。開くまでは隠しておく。本文は、フォーカスを失ったら隠す（MainWindow が行う） -->
+        <local:MemoPanel x:Name="MemoPanelHost" Visibility="Collapsed" />
     </Grid>
 </Window>

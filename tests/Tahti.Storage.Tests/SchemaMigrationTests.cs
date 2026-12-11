@@ -3,10 +3,11 @@ using Tahti.Core.Tasks;
 namespace Tahti.Storage.Tests;
 
 /// <summary>
-/// 古い版（版 1、版 2）のデータベースから、現行の版への移行を、実際の SQLite のファイルで確かめる。
+/// 古い版（版 1、版 2、版 3）のデータベースから、現行の版への移行を、実際の SQLite のファイルで確かめる。
 /// </summary>
 /// <remarks>
-/// 版 1 の定義は、本文と期限の列を持たない時点のもの、版 2 の定義は、中止日時の列を持たない時点のものを、テストの中で再現する。
+/// 版 1 の定義は、本文と期限の列を持たない時点のもの、版 2 の定義は、中止日時の列を持たない時点のもの、
+/// 版 3 の定義は、秘密のメモの列を持たない時点のものを、テストの中で再現する。
 /// 既存の利用者のデータは、この移行で読めなくなってはならない。
 /// 移行は、版 N から版 N+1 の手順を、現行の版まで続けて実行する。
 /// </remarks>
@@ -164,7 +165,7 @@ public sealed class SchemaMigrationTests : IDisposable
     /// 中止日時は、いつ中止したかを保存していなかったため復元できない。起動が止まらず、データが失われないことが大事。
     /// </summary>
     [Fact]
-    public void 版2の中止したタスクは読めて_中止日時は空になり_版は3に上がる()
+    public void 版2の中止したタスクは読めて_中止日時は空になり_版は現行まで上がる()
     {
         var id = Guid.NewGuid();
         CreateVersion2(stateValue: 4, restoreStateValue: 0, id);
@@ -176,7 +177,8 @@ public sealed class SchemaMigrationTests : IDisposable
         Assert.Equal(TaskState.Cancelled, task.State);
         Assert.Equal("旧システムの移行を検討する", task.Title);
         Assert.Null(task.CancelledAt);
-        Assert.Equal("3", database.ScalarText("SELECT version FROM schema_info;"));
+        // 版 2 から現行の版（秘密のメモの列を足した版）まで、続けて移行する
+        Assert.Equal(TaskRepository.CurrentSchemaVersion.ToString(System.Globalization.CultureInfo.InvariantCulture), database.ScalarText("SELECT version FROM schema_info;"));
     }
 
     /// <summary>
@@ -222,5 +224,84 @@ public sealed class SchemaMigrationTests : IDisposable
         Assert.Equal("2", database.ScalarText("SELECT version FROM schema_info;"));
         string columns = database.ScalarText("SELECT group_concat(name) FROM pragma_table_info('tasks');");
         Assert.DoesNotContain("cancelled_at", columns);
+    }
+    /// <summary>
+    /// 版 3 のデータベース（秘密のメモの列がない）を作り、指定の状態のタスクを1件入れる。
+    /// </summary>
+    private void CreateVersion3(int stateValue, Guid id)
+    {
+        database.Execute(
+            "CREATE TABLE schema_info (version INTEGER NOT NULL);" +
+            "INSERT INTO schema_info VALUES (3);" +
+            "CREATE TABLE tasks (" +
+            "  id TEXT PRIMARY KEY, state INTEGER NOT NULL, project TEXT NULL," +
+            "  started_at TEXT NULL, completed_at TEXT NULL, resume_state INTEGER NULL," +
+            "  restore_state INTEGER NULL, sort_order INTEGER NULL," +
+            "  title TEXT NOT NULL DEFAULT '', due_date TEXT NULL, cancelled_at TEXT NULL);" +
+            "INSERT INTO tasks (id, state, project, started_at, completed_at, resume_state, restore_state, sort_order, title, due_date, cancelled_at)" +
+            $" VALUES ('{id:D}', {stateValue}, '案件A', NULL, NULL, NULL, NULL, 0, '移行するタスク', NULL, NULL);");
+    }
+
+    /// <summary>
+    /// 版 3 のデータベースが読め、メモも下書きも空（メモなし）になり、版が現行まで上がることを確かめる。
+    /// 秘密のメモの列を足す移行で、既存のタスクが読めなくなってはならない。
+    /// </summary>
+    [Fact]
+    public void 版3のデータは読めて_メモも下書きも空になり_版は現行まで上がる()
+    {
+        var id = Guid.NewGuid();
+        CreateVersion3(stateValue: 0, id);
+
+        StoredTasks stored = new TaskRepository(database.FilePath).Load(clock);
+
+        TaskItem task = Assert.Single(stored.Tasks);
+        Assert.Equal(id, task.Id);
+        Assert.Equal("移行するタスク", task.Title);
+        Assert.Equal(string.Empty, task.Memo.SavedText);
+        Assert.False(task.Memo.HasDraft);
+        Assert.Equal(TaskRepository.CurrentSchemaVersion.ToString(System.Globalization.CultureInfo.InvariantCulture), database.ScalarText("SELECT version FROM schema_info;"));
+        string columns = database.ScalarText("SELECT group_concat(name) FROM pragma_table_info('tasks');");
+        Assert.Contains("memo_text", columns);
+        Assert.Contains("memo_draft", columns);
+    }
+
+    /// <summary>
+    /// 版 3 から移行したあとの保存で、メモと下書きが保存され、次の読み込みで戻ることを確かめる。
+    /// </summary>
+    [Fact]
+    public void 版3から移行したあとにメモを書いて保存すると_メモと下書きが残る()
+    {
+        var id = Guid.NewGuid();
+        CreateVersion3(stateValue: 0, id);
+        var repository = new TaskRepository(database.FilePath);
+        TaskBoard board = repository.LoadBoard(clock);
+        TaskItem task = board.Tasks.Single();
+        task.Memo.Edit("保存済みにする内容");
+        task.Memo.Commit();
+        task.Memo.Edit("下書きの内容");
+
+        repository.Save(board);
+        TaskItem reloaded = new TaskRepository(database.FilePath).Load(clock).Tasks.Single();
+
+        Assert.Equal("保存済みにする内容", reloaded.Memo.SavedText);
+        Assert.Equal("下書きの内容", reloaded.Memo.DraftText);
+    }
+
+    /// <summary>
+    /// 版 3 から版 4 への移行が途中で失敗したとき、版は 3 のまま残り、メモの列も増えていないことを確かめる（トランザクション）。
+    /// </summary>
+    [Fact]
+    public void 版3からの移行が失敗すると_版3のままメモの列も増えていない()
+    {
+        var id = Guid.NewGuid();
+        CreateVersion3(stateValue: 0, id);
+        database.Execute("CREATE TRIGGER fail_version BEFORE UPDATE ON schema_info BEGIN SELECT RAISE(ABORT, 'テスト用の失敗'); END;");
+
+        Assert.ThrowsAny<Exception>(() => new TaskRepository(database.FilePath).Load(clock));
+
+        Assert.Equal("3", database.ScalarText("SELECT version FROM schema_info;"));
+        string columns = database.ScalarText("SELECT group_concat(name) FROM pragma_table_info('tasks');");
+        Assert.DoesNotContain("memo_text", columns);
+        Assert.DoesNotContain("memo_draft", columns);
     }
 }

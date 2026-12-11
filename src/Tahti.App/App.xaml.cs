@@ -1,5 +1,6 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Threading;
 using Tahti.App.Shell;
 using Tahti.Core.Tasks;
 using Tahti.Storage;
@@ -77,7 +78,11 @@ public partial class App : Application, IDisposable
     /// <param name="e">終了の情報。</param>
     protected override void OnSessionEnding(SessionEndingCancelEventArgs e)
     {
-        window?.PrepareToExit();
+        // Windows のサインアウト、シャットダウンは、止められない（OS の操作を妨げない）。失敗しても、そのまま終了する
+        if (window is not null)
+        {
+            WaitForSessionEnding(window.PrepareToExitAsync(canCancel: false));
+        }
         base.OnSessionEnding(e);
     }
 
@@ -106,10 +111,41 @@ public partial class App : Application, IDisposable
     /// <summary>
     /// アプリを終了する（トレイのメニューの「終了」）。小窓の位置を保存してから、閉じる。
     /// </summary>
-    private void ExitApplication()
+    private async void ExitApplication()
     {
-        window?.PrepareToExit();
+        // 保存に失敗した編集があるときは、終了を止める（入力を保持したまま、利用者が再試行できる。レビュー R-006）
+        if (window is not null && !await window.PrepareToExitAsync(canCancel: true))
+        {
+            MessageBox.Show(
+                "メモを保存できなかったため、終了を取りやめました。編集内容は残っています。保存先の状態を確かめてから、もう一度終了してください。",
+                "Tahti",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+            return;
+        }
+
         Shutdown();
+    }
+
+    // OS の終了通知は同期 API。UI context へ戻る保存処理を .Wait() で止めると相互待ちになる。
+    // この境界だけは Dispatcher を処理しながら待つ。通常のトレイ終了では await を使う。
+    private static void WaitForSessionEnding(Task<bool> preparation)
+    {
+        if (!preparation.IsCompleted)
+        {
+            var frame = new DispatcherFrame();
+            _ = StopFrameWhenCompletedAsync();
+            Dispatcher.PushFrame(frame);
+
+            async Task StopFrameWhenCompletedAsync()
+            {
+                // ここでは完了だけを待つ。例外は下の GetResult から1回だけ伝える。
+                await Task.WhenAny(preparation);
+                frame.Continue = false;
+            }
+        }
+
+        preparation.GetAwaiter().GetResult();
     }
 
     /// <summary>
