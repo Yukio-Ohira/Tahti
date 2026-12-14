@@ -128,6 +128,32 @@ public sealed partial class ListSession
     public void MoveDownInProject(Guid id) => Apply(CreateMoveDownInProjectOperation(id));
 
     /// <summary>
+    /// ドラッグで、対象のタスクの前後へ移動できるかを返す。表示と移動の規則は Core に任せる。
+    /// </summary>
+    /// <param name="movedId">動かすタスクの識別子。</param>
+    /// <param name="targetId">移動先の基準になるタスクの識別子。</param>
+    /// <param name="view">ドラッグを始めた一覧の表示。</param>
+    /// <returns>現在の一覧で移動できれば true。対象が見つからない場合は false。</returns>
+    public bool CanMoveRelative(Guid movedId, Guid targetId, ListViewMode view)
+    {
+        TaskItem? moved = Board.Tasks.FirstOrDefault(task => task.Id == movedId);
+        TaskItem? target = Board.Tasks.FirstOrDefault(task => task.Id == targetId);
+        return moved is not null && target is not null && Board.CanMoveRelative(moved, target, view);
+    }
+
+    /// <summary>
+    /// 対象のタスクの前または後ろへ移動し、保存する（要件2.2）。
+    /// 移動できない場合や順序が変わらない場合は、保存も一覧の差し替えもしない。
+    /// </summary>
+    /// <param name="movedId">動かすタスクの識別子。</param>
+    /// <param name="targetId">移動先の基準になるタスクの識別子。</param>
+    /// <param name="view">ドラッグを始めた一覧の表示。</param>
+    /// <param name="before">対象の前へ入れるなら true、後ろへ入れるなら false。</param>
+    /// <exception cref="SaveFailedException">保存に失敗したとき。一覧は操作前のまま残る。</exception>
+    public void MoveRelative(Guid movedId, Guid targetId, ListViewMode view, bool before) =>
+        Apply(CreateMoveRelativeOperation(movedId, targetId, view, before));
+
+    /// <summary>
     /// 詳細の「完了」を行い、保存する。着手前は、着手中を経ずに直接完了にする（着手日時は空のまま）。
     /// 着手中は完了にし、着手日時は残す。完了したタスクは一覧から外れる（要件3章）。
     /// </summary>
@@ -282,6 +308,14 @@ public sealed partial class ListSession
     private static Func<TaskBoard, bool> CreateMoveUpInProjectOperation(Guid id) => board => board.MoveUpInProject(Find(board, id));
 
     private static Func<TaskBoard, bool> CreateMoveDownInProjectOperation(Guid id) => board => board.MoveDownInProject(Find(board, id));
+
+    private static Func<TaskBoard, bool> CreateMoveRelativeOperation(Guid movedId, Guid targetId, ListViewMode view, bool before) => board =>
+    {
+        // 判定時のインスタンスは保持しない。先行する操作の保存が終わった、最新の複製で判定し直す。
+        TaskItem? moved = board.Tasks.FirstOrDefault(task => task.Id == movedId);
+        TaskItem? target = board.Tasks.FirstOrDefault(task => task.Id == targetId);
+        return moved is not null && target is not null && board.MoveRelative(moved, target, view, before);
+    };
 
     private static Func<TaskBoard, bool> CreateCompleteDirectlyOperation(Guid id) => board =>
     {

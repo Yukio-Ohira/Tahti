@@ -29,6 +29,10 @@ public sealed partial class ListSession
     /// <inheritdoc cref="MoveDownInProject"/>
     public Task MoveDownInProjectAsync(Guid id) => ApplyAsync(CreateMoveDownInProjectOperation(id));
 
+    /// <inheritdoc cref="MoveRelative"/>
+    public Task MoveRelativeAsync(Guid movedId, Guid targetId, ListViewMode view, bool before) =>
+        ApplyAsync(CreateMoveRelativeOperation(movedId, targetId, view, before));
+
     /// <inheritdoc cref="CompleteDirectly"/>
     public Task CompleteDirectlyAsync(Guid id) => ApplyAsync(CreateCompleteDirectlyOperation(id));
 

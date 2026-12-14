@@ -765,6 +765,7 @@ public partial class MainWindow : Window
     /// </summary>
     private void RebuildRows()
     {
+        ClearDropIndicator();
         ListScreenModel model = session.Model(view);
         bool byOrder = model.View == ListViewMode.Priority;
 

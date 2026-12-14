@@ -24,7 +24,7 @@
     <Window.Resources>
         <!--
           一覧の1行。優先順の表示と案件ごとの表示で、同じ見た目を使う。
-          左は、本文と2行目（状態の印、期限、案件名）。右は、次の操作（あれば）と行メニュー。
+          左端はドラッグ用のつまみ。その右は本文と2行目（状態の印、期限、案件名）、右端は次の操作（あれば）と行メニュー。
           行の箱は、最小の高さ68px・角丸12px。本文が長いときは、折り返して高さが伸びる。案件名は、優先順の表示だけに出す（ShowProject）。
         -->
         <DataTemplate x:Key="RowTemplate">
@@ -34,16 +34,46 @@
                     Background="{StaticResource RowBrush}"
                     BorderBrush="{StaticResource RowBorderBrush}"
                     BorderThickness="1"
-                    CornerRadius="12">
+                    CornerRadius="12"
+                    Tag="{Binding Id}"
+                    AllowDrop="True"
+                    PreviewDragEnter="OnRowDragOver"
+                    PreviewDragOver="OnRowDragOver"
+                    DragLeave="OnRowDragLeave"
+                    PreviewDrop="OnRowDrop">
                 <!-- 縦に2段。上段は今の行、下段は行の詳細（展開したときだけ出す。要件2.2、2.3） -->
                 <StackPanel>
                 <Grid>
                     <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,6,0,6">
+                    <!-- 本文の選択や詳細の操作ではドラッグを始めず、このつまみだけから並び替える -->
+                    <Border Grid.Column="0"
+                            Width="20"
+                            Margin="0,4,4,4"
+                            Background="Transparent"
+                            Cursor="SizeAll"
+                            Tag="{Binding Id}"
+                            ToolTip="ドラッグして並び替え"
+                            AutomationProperties.Name="タスクをドラッグして並び替え"
+                            PreviewMouseLeftButtonDown="OnDragHandleDown"
+                            PreviewMouseMove="OnDragHandleMove"
+                            PreviewMouseLeftButtonUp="OnDragHandleUp"
+                            LostMouseCapture="OnDragHandleLostCapture"
+                            QueryContinueDrag="OnTaskQueryContinueDrag">
+                        <TextBlock Text="⠿"
+                                   FontFamily="Segoe UI Symbol"
+                                   FontSize="18"
+                                   Foreground="{StaticResource MutedBrush}"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   IsHitTestVisible="False" />
+                    </Border>
+
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,6,0,6">
                         <!-- 本文は全文を折り返す。省略しない（要件2.2、レビュー R-004）。行の高さは本文に合わせて伸びる -->
                         <!-- 本文をタップすると、その行の詳細を開く（閉じる）。Tag に識別子を入れる -->
                         <TextBlock Text="{Binding Title}"
@@ -83,7 +113,7 @@
                         </DockPanel>
                     </StackPanel>
 
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0">
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0">
                         <Button Content="{Binding NextLabel}"
                                 Style="{StaticResource SoftButton}"
                                 Visibility="{Binding HasNext, Converter={StaticResource BoolToVisibility}}"
@@ -253,17 +283,27 @@
             </Grid>
 
             <!-- 一覧の本体。優先順は1列、案件ごとは見出しの下に並べる。どちらも、行の見た目は同じ -->
-            <ScrollViewer Grid.Row="2"
+            <ScrollViewer x:Name="TaskListScroller"
+                          Grid.Row="2"
                           VerticalScrollBarVisibility="Auto"
+                          AllowDrop="True"
+                          PreviewDragOver="OnListPreviewDragOver"
+                          DragEnter="OnListDragRejected"
+                          DragOver="OnListDragRejected"
+                          Drop="OnListDragRejected"
+                          DragLeave="OnListDragLeave"
                           Padding="14,4,14,10">
-                <StackPanel>
-                    <ItemsControl x:Name="PriorityRows"
-                                  Visibility="Collapsed"
-                                  ItemTemplate="{StaticResource RowTemplate}" />
-                    <ItemsControl x:Name="GroupedRows"
-                                  Visibility="Collapsed"
-                                  ItemTemplate="{StaticResource GroupTemplate}" />
-                </StackPanel>
+                <!-- 挿入位置の線も一覧と一緒にスクロールし、一覧の外へはみ出さないようにする -->
+                <AdornerDecorator>
+                    <StackPanel>
+                        <ItemsControl x:Name="PriorityRows"
+                                      Visibility="Collapsed"
+                                      ItemTemplate="{StaticResource RowTemplate}" />
+                        <ItemsControl x:Name="GroupedRows"
+                                      Visibility="Collapsed"
+                                      ItemTemplate="{StaticResource GroupTemplate}" />
+                    </StackPanel>
+                </AdornerDecorator>
             </ScrollViewer>
 
             <!-- 下端: 着手中の件数と、今週の完了件数（要件2.2） -->

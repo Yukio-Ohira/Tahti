@@ -348,6 +348,87 @@ public sealed class TaskBoard
     }
 
     /// <summary>
+    /// ドラッグで、対象のタスクの前後へ移動できるかを返す（要件2.2）。
+    /// 自分自身、一覧に出ないタスク、別の一覧のタスクには移動できない。
+    /// 案件ごとの表示では、未分類を含め、同じ案件の中だけで移動できる。
+    /// </summary>
+    /// <param name="moved">動かすタスク。</param>
+    /// <param name="target">移動先の基準になるタスク。</param>
+    /// <param name="view">ドラッグを始めた一覧の表示。</param>
+    /// <returns>指定の表示で、対象の前後へ移動できれば true。不明な表示の場合も false。</returns>
+    public bool CanMoveRelative(TaskItem moved, TaskItem target, ListViewMode view)
+    {
+        ArgumentNullException.ThrowIfNull(moved);
+        ArgumentNullException.ThrowIfNull(target);
+        if (ReferenceEquals(moved, target) || !order.Items.Contains(moved) || !order.Items.Contains(target))
+        {
+            return false;
+        }
+
+        return view switch
+        {
+            ListViewMode.Priority => true,
+            ListViewMode.ByProject => moved.Project == target.Project,
+            _ => false,
+        };
+    }
+
+    /// <summary>
+    /// 対象のタスクの前または後ろへ移動する（要件2.2）。案件ごとの表示では、同じ案件が占める位置の中で動かす。
+    /// ドラッグ中に対象が完了した場合など、移動できなくなっていたら何も変えない。
+    /// </summary>
+    /// <param name="moved">動かすタスク。</param>
+    /// <param name="target">移動先の基準になるタスク。</param>
+    /// <param name="view">ドラッグを始めた一覧の表示。</param>
+    /// <param name="before">対象の前へ入れるなら true、後ろへ入れるなら false。</param>
+    /// <returns>並び順を変更したら true。移動できないときや、同じ位置に戻るときは false。</returns>
+    public bool MoveRelative(TaskItem moved, TaskItem target, ListViewMode view, bool before)
+    {
+        if (!CanMoveRelative(moved, target, view))
+        {
+            return false;
+        }
+
+        // 表示している範囲で移動後の位置を数える。同じ位置なら、不要な保存をしない。
+        List<TaskItem> visible = order.Items
+            .Where(task => view == ListViewMode.Priority || task.Project == moved.Project)
+            .ToList();
+        int from = visible.IndexOf(moved);
+        int to = visible.IndexOf(target) + (before ? 0 : 1);
+        if (from < to)
+        {
+            to--;
+        }
+
+        if (from == to)
+        {
+            return false;
+        }
+
+        if (view == ListViewMode.Priority)
+        {
+            if (before)
+            {
+                order.MoveBefore(moved, target);
+            }
+            else
+            {
+                order.MoveAfter(moved, target);
+            }
+        }
+        else if (before)
+        {
+            order.MoveBeforeInProject(moved, target);
+        }
+        else
+        {
+            order.MoveAfterInProject(moved, target);
+        }
+
+        return true;
+    }
+
+    /// <summary>
     /// 一覧の下端の件数（着手中の件数と、今週の完了件数）を数える（要件2.2、3章）。
     /// </summary>
     /// <param name="today">今日の日付（<paramref name="timeZone"/> での日付）。今週の範囲を決める。</param>
