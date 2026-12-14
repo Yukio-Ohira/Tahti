@@ -49,4 +49,13 @@ public static class DatabasePath
         string directory = Path.GetDirectoryName(databasePath) ?? ".";
         return Path.Combine(directory, "window.json");
     }
+
+    /// <summary>小窓の呼び出しキーの設定を保存する場所。確認用の保存先では、設定も分離する。</summary>
+    /// <param name="databasePath">タスクの保存先。</param>
+    /// <returns>設定ファイルのパス。</returns>
+    public static string SettingsFile(string databasePath)
+    {
+        string directory = Path.GetDirectoryName(databasePath) ?? ".";
+        return Path.Combine(directory, "settings.json");
+    }
 }

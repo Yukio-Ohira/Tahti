@@ -24,6 +24,10 @@ public partial class App : Application, IDisposable
     private SingleInstance? singleInstance;
     private TrayIconService? tray;
     private MainWindow? window;
+    private ShortcutRegistrar? shortcutRegistrar;
+    private ShortcutSettingsSession? shortcutSettings;
+    private SettingsWindow? settingsWindow;
+    private bool preparingToExit;
 
     /// <summary>
     /// 起動時の処理。同時起動を確かめ、保存先を読み込み、失敗したら理由を出して終了する。
@@ -65,11 +69,61 @@ public partial class App : Application, IDisposable
         MainWindow = window;
         window.Show();
 
-        // 小窓を出せたあとに、トレイのアイコンを出す。左クリックと「開く」で小窓を前面に出し、「終了」でアプリを終える
-        tray = new TrayIconService(window.ShowFromTray, ExitApplication);
+        // HWND ができてからキーを登録する。隠しても HWND は残るので、呼び出しを受け続けられる。
+        shortcutRegistrar = new ShortcutRegistrar(window, ShowWindow);
+        var settingsStore = new ShortcutSettingsStore(DatabasePath.SettingsFile(databasePath));
+        shortcutSettings = new ShortcutSettingsSession(settingsStore, shortcutRegistrar);
+
+        // 登録に失敗しても、トレイの「開く」と「設定」は必ず使えるようにする。
+        tray = new TrayIconService(ShowWindow, ShowSettings, ExitApplication);
 
         // 2つ目の起動からの合図は、別のスレッドで届く。小窓の操作は、画面のスレッドへ渡す
-        singleInstance.StartListening(() => Dispatcher.BeginInvoke(window.ShowFromTray));
+        singleInstance.StartListening(() => Dispatcher.BeginInvoke(ShowWindow));
+
+        if (!shortcutSettings.IsRegistered)
+        {
+            MessageBox.Show(
+                window,
+                shortcutSettings.Current.DisplayText + " をショートカットとして登録できませんでした。他のアプリで使用中の可能性があります。\n\n小窓はトレイから開けます。キーはトレイの「設定」で変更できます。",
+                "Tahti",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+        }
+    }
+
+    // 呼び出しの入口をそろえる。設定中は、その窓も前面に出し、無効になった所有者だけを見せない。
+    private void ShowWindow()
+    {
+        if (preparingToExit)
+        {
+            return;
+        }
+        window?.ShowFromTray();
+        settingsWindow?.Activate();
+    }
+
+    private void ShowSettings()
+    {
+        if (preparingToExit || window is null || shortcutSettings is null)
+        {
+            return;
+        }
+        ShowWindow();
+        if (settingsWindow is not null)
+        {
+            return;
+        }
+
+        // 別窓を開くと小窓がフォーカスを失い、開いていた秘密のメモは先に隠れる。
+        settingsWindow = new SettingsWindow(shortcutSettings) { Owner = window };
+        try
+        {
+            settingsWindow.ShowDialog();
+        }
+        finally
+        {
+            settingsWindow = null;
+        }
     }
 
     /// <summary>
@@ -81,7 +135,8 @@ public partial class App : Application, IDisposable
         // Windows のサインアウト、シャットダウンは、止められない（OS の操作を妨げない）。失敗しても、そのまま終了する
         if (window is not null)
         {
-            WaitForSessionEnding(window.PrepareToExitAsync(canCancel: false));
+            preparingToExit = true;
+            WaitForSessionEnding(PrepareToExitAsync(canCancel: false));
         }
         base.OnSessionEnding(e);
     }
@@ -101,6 +156,10 @@ public partial class App : Application, IDisposable
     /// </summary>
     public void Dispose()
     {
+        shortcutSettings?.Dispose();
+        shortcutSettings = null;
+        shortcutRegistrar?.Dispose();
+        shortcutRegistrar = null;
         tray?.Dispose();
         tray = null;
         singleInstance?.Dispose();
@@ -113,9 +172,16 @@ public partial class App : Application, IDisposable
     /// </summary>
     private async void ExitApplication()
     {
-        // 保存に失敗した編集があるときは、終了を止める（入力を保持したまま、利用者が再試行できる。レビュー R-006）
-        if (window is not null && !await window.PrepareToExitAsync(canCancel: true))
+        if (preparingToExit)
         {
+            return;
+        }
+        preparingToExit = true;
+
+        // 保存に失敗した編集があるときは、終了を止める（入力を保持したまま、利用者が再試行できる。レビュー R-006）
+        if (!await PrepareToExitAsync(canCancel: true))
+        {
+            preparingToExit = false;
             MessageBox.Show(
                 "メモを保存できなかったため、終了を取りやめました。編集内容は残っています。保存先の状態を確かめてから、もう一度終了してください。",
                 "Tahti",
@@ -125,6 +191,24 @@ public partial class App : Application, IDisposable
         }
 
         Shutdown();
+    }
+
+    private async Task<bool> PrepareToExitAsync(bool canCancel)
+    {
+        // 保存が UI スレッドへ戻って登録を切り替えるまで待ち、途中で登録を破棄しない。
+        SettingsWindow? settings = settingsWindow;
+        if (settings is not null)
+        {
+            settings.IsEnabled = false;
+            await settings.WaitForSaveAsync();
+        }
+
+        bool ready = window is null || await window.PrepareToExitAsync(canCancel);
+        if (!ready && settings is not null)
+        {
+            settings.IsEnabled = true;
+        }
+        return ready;
     }
 
     // OS の終了通知は同期 API。UI context へ戻る保存処理を .Wait() で止めると相互待ちになる。

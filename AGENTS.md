@@ -8,7 +8,7 @@ Tahtiは、個人のタスクを管理するWindows 11向けのデスクトッ�
 
 ## 現在の状態
 
-要件は決まり、タスクの状態の遷移、優先順の並び順、SQLiteへの保存の規則を実装した。画面は、一覧、入力、行の詳細（保留・再開・中止・案件・期限）、ドラッグと「上へ」「下へ」による並び替え、タスクトレイへの常駐、×ボタンで隠す動作、位置と大きさの保存、履歴（完了・中止の一覧、検索、絞り込み、一覧へ戻す）、秘密のメモ（本文・下書きの保存、確定・破棄、フォーカスを失ったときの非表示）まで実装した。小窓を呼び出すショートカットキーと、その変更用の設定画面は、まだ実装していない。実行基盤は、C#（.NET 10 LTS）のWPFに決定している（[docs/requirements.md](docs/requirements.md) の9章）。
+要件は決まり、タスクの状態の遷移、優先順の並び順、SQLiteへの保存の規則を実装した。画面は、一覧、入力、行の詳細（保留・再開・中止・案件・期限）、ドラッグと「上へ」「下へ」による並び替え、タスクトレイへの常駐、×ボタンで隠す動作、位置と大きさの保存、履歴（完了・中止の一覧、検索、絞り込み、一覧へ戻す）、秘密のメモ（本文・下書きの保存、確定・破棄、フォーカスを失ったときの非表示）、小窓を呼び出すショートカットキー（既定は Ctrl+Alt+T）とトレイから開く設定画面まで実装した。実行基盤は、C#（.NET 10 LTS）のWPFに決定している（[docs/requirements.md](docs/requirements.md) の9章）。
 
 開発に使うSDKは、SDK 11である。SDK 10は入れない。プロジェクトのTargetFrameworkには `net10.0-windows` を明示する（SDK 11のWPFテンプレートの既定は `net11.0-windows` なので、そのままにしない）。`dotnet new` で作ったプロジェクトは、必ずTargetFrameworkを書き換える。
 
@@ -16,9 +16,9 @@ Tahtiは、個人のタスクを管理するWindows 11向けのデスクトッ�
 
 | フォルダー | 内容 |
 | --- | --- |
-| `src/Tahti.Core` | 画面に依存しないロジック（状態、遷移、並び順、案件ごとの表示の規則、履歴の表示の規則、小窓の位置と大きさの規則）。WPFを参照しない |
-| `src/Tahti.Storage` | タスクのSQLiteへの保存と読み込み。保存の規則（整合性の確認）は `Tahti.Core` に置き、ここは書き込みと読み込みを行う。画面の操作の窓口（`ListSession`。操作を一覧の複製に行い、保存に成功したときだけ採用する）と、小窓の位置と大きさの保存（`WindowPlacementStore`。`window.json`）も置く。画面なしでテストするため。WPFを参照しない |
-| `src/Tahti.App` | WPFの本体。起動と画面だけを持ち、業務の規則は `Tahti.Core` に置く。`Shell/` に、タスクトレイ、同時起動の防止、小窓の位置の復元と保存、ディスプレイの作業領域の取得を置く |
+| `src/Tahti.Core` | 画面に依存しないロジック（状態、遷移、並び順、案件ごとの表示の規則、履歴の表示の規則、小窓の位置と大きさの規則、呼び出しキーの規則）。WPFを参照しない |
+| `src/Tahti.Storage` | タスクのSQLiteへの保存と読み込み。保存の規則（整合性の確認）は `Tahti.Core` に置き、ここは書き込みと読み込みを行う。画面の操作の窓口（`ListSession`。操作を一覧の複製に行い、保存に成功したときだけ採用する）と、小窓の位置と大きさの保存（`WindowPlacementStore`。`window.json`）、呼び出しキーの設定の保存と切り替え（`ShortcutSettingsStore` と `ShortcutSettingsSession`。`settings.json`）も置く。画面なしでテストするため。WPFを参照しない |
+| `src/Tahti.App` | WPFの本体。起動と画面だけを持ち、業務の規則は `Tahti.Core` に置く。`Shell/` に、タスクトレイ、同時起動の防止、小窓の位置の復元と保存、ディスプレイの作業領域の取得、呼び出しキーのWindowsへの登録を置く |
 | `tests/Tahti.Core.Tests` | `Tahti.Core` のテスト（xUnit）。規則を足すときは、テストも一緒に足す |
 | `tests/Tahti.Storage.Tests` | `Tahti.Storage` のテスト（xUnit）。実際のSQLiteのファイルを一時フォルダーに作って確かめる |
 
@@ -26,6 +26,7 @@ Tahtiは、個人のタスクを管理するWindows 11向けのデスクトッ�
 - 画面からの更新は `ListSession` の `Async` メソッドで行う。更新を呼び出し順に直列化し、SQLiteの保存だけを作業スレッドへ移し、成功後に呼び出し元で一覧を採用する。同期メソッドでUIスレッドを待たせない。非同期の更新が残っている間に同期メソッドを呼ぶと、止まり得る（完了が呼び出し元のスレッドへ戻るため）ので、待たずに `InvalidOperationException` で拒否する。
 - ドラッグの画面処理は `Tahti.App/MainWindow.DragDrop.cs`、挿入位置の線は `RowDropAdorner` に置く。画面は座標を前後に変換し、移動の可否は `ListSession.CanMoveRelative`、確定は `MoveRelativeAsync` を使う。案件内の制限と移動の規則は `TaskBoard` と `PriorityOrder` が持つ。更新の順番待ちの間に状態や案件が変わるため、保存する操作の中で最新の一覧から再判定する。
 - メモの未保存入力と保存・確定・破棄の順序は `Tahti.Storage/MemoEditSession` が管理する。画面は文字が変わるたびに入力をメモリに保持し、画面を離れるときは本文を先に隠す。保存中の新しい入力を、古い保存完了で消さない。
+- 呼び出しキーの規則は `Tahti.Core/Settings`、保存と登録の切り替えは `ShortcutSettingsSession`、Windows への登録は `Shell/ShortcutRegistrar` が持つ。変更候補を先に登録し、`settings.json` の保存成功後に有効化して旧登録を解除する。登録・有効化・解除は UI スレッドで行い、ファイル保存だけを作業スレッドへ移す。終了時は設定の保存完了も待つ。
 - 設定は、ルートの `Directory.Build.props`（共通のビルド設定）、`Directory.Packages.props`（パッケージの版の一括管理）、`.editorconfig`、`global.json`（SDKの固定）にある。パッケージの版は、csprojに書かず、`Directory.Packages.props` にだけ書く。
 - 警告はエラーとして扱う。警告を `NoWarn` で隠さず、原因を直す。
 

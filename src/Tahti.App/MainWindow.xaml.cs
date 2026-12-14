@@ -83,7 +83,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 小窓を前面に出す（トレイのアイコンのクリック、2つ目の起動からの合図）。
+    /// 小窓を前面に出す（トレイ、ショートカット、2つ目の起動からの合図）。
     /// </summary>
     /// <remarks>
     /// <para>

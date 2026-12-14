@@ -1,0 +1,44 @@
+<Window x:Class="Tahti.App.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Tahti の設定"
+        Width="420" SizeToContent="Height"
+        ResizeMode="NoResize" WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False" Background="#FBF8F3"
+        FontFamily="Yu Gothic UI" FontSize="14">
+    <StackPanel Margin="20">
+        <TextBlock Text="小窓を呼び出すショートカット"
+                   FontSize="16" FontWeight="Bold" Foreground="{StaticResource InkBrush}" />
+        <TextBlock Text="ほかのアプリを操作中でも、小窓を前面に出せます。"
+                   Margin="0,10,0,14" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" />
+
+        <!-- 押したキーを奪う入力欄にはせず、使える組み合わせを選ぶ形にする。 -->
+        <StackPanel x:Name="ShortcutFields">
+            <WrapPanel VerticalAlignment="Center">
+                <CheckBox x:Name="ControlModifier" Content="Ctrl" Margin="0,0,16,0" VerticalAlignment="Center" />
+                <CheckBox x:Name="AltModifier" Content="Alt" Margin="0,0,16,0" VerticalAlignment="Center" />
+                <CheckBox x:Name="ShiftModifier" Content="Shift" Margin="0,0,16,0" VerticalAlignment="Center" />
+                <ComboBox x:Name="ShortcutKey" Width="72" DisplayMemberPath="Text" SelectedValuePath="VirtualKey"
+                          AutomationProperties.Name="ショートカットのキー" />
+            </WrapPanel>
+            <TextBlock Text="Ctrl または Alt を含めてください。キーは英数字、F1～F11から選べます。"
+                       Margin="0,12,0,0" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource MutedBrush}" />
+        </StackPanel>
+
+        <TextBlock x:Name="RegistrationStatus" Margin="0,16,0,0" TextWrapping="Wrap"
+                   Foreground="{StaticResource InkBrush}" AutomationProperties.LiveSetting="Polite" />
+        <TextBlock x:Name="SaveStatus" Margin="0,10,0,0" TextWrapping="Wrap"
+                   Foreground="{StaticResource InkBrush}" AutomationProperties.LiveSetting="Polite" />
+
+        <DockPanel Margin="0,18,0,0">
+            <Button x:Name="DefaultButton" DockPanel.Dock="Left" Content="既定に戻す"
+                    Style="{StaticResource SoftButton}" Click="OnDefaultClick" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="SaveButton" Content="保存" Style="{StaticResource SoftButton}"
+                        Click="OnSaveClick" />
+                <Button x:Name="CloseButton" Content="閉じる" Margin="8,0,0,0" IsCancel="True"
+                        Style="{StaticResource SoftButton}" Click="OnCloseClick" />
+            </StackPanel>
+        </DockPanel>
+    </StackPanel>
+</Window>
