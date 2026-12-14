@@ -2,7 +2,7 @@
 
 個人のタスクを管理する、シンプルなWindows 11向けデスクトップアプリ。付箋アプリに書いていたタスクを、忘れずに対処するために作る。
 
-> **状態: 開発の途中。** 一覧、入力、行の詳細、並び替え（ドラッグ・上へ・下へ）、タスクトレイへの常駐、履歴、秘密のメモ、小窓を呼び出すショートカットと設定画面を実装した。
+> **状態: 初版の実装を終え、実際に使いながら改善する段階。** 一覧、入力、行の詳細、並び替え（ドラッグ・上へ・下へ）、タスクトレイへの常駐、履歴、秘密のメモ、小窓を呼び出すショートカットと設定画面を実装した。
 
 ## 概要
 
@@ -28,7 +28,15 @@ Tahtiは、画面の端に置いたままにできる小窓で、タスクの一
 | [docs/requirements.md](docs/requirements.md) | 合意した要件、設計方針、技術選定、採用しなかった案 |
 | [AGENTS.md](AGENTS.md) | AIエージェントと開発者向けの指示 |
 
-## セットアップ
+## 配布版の使い方
+
+Windows 11（x64）用のZIPをすべて展開し、フォルダー内の `Tahti.exe` を起動する。.NET 10を同梱しているため、利用するPCへのSDKや.NET実行環境の追加インストールは不要である。実行に必要なファイルがあるため、フォルダー全体を保持する。
+
+×ボタンは小窓を隠す。終了はトレイの右クリックメニューの「終了」から行う。呼び出しキーは既定で `Ctrl+Alt+T` である。
+
+データは `%LOCALAPPDATA%\Tahti` に保存する。更新するときはトレイから終了し、新しい版を別フォルダーへ展開して起動する。同じ保存先のデータを引き継ぐ。配布物に同梱する案内は [docs/release-readme.txt](docs/release-readme.txt) にある。
+
+## 開発環境のセットアップ
 
 動作環境はWindows 11のみを対象とする。実行基盤は、C#（.NET 10 LTS）のWPFである。
 
@@ -55,6 +63,17 @@ dotnet run --project src/Tahti.App/Tahti.App.csproj
 画面からの保存は `ListSession` の非同期APIを使う。更新は呼び出し順に行い、SQLiteへの書き込みだけを作業スレッドで実行する。保存に成功するまでは、表示の元になる一覧を差し替えない。
 
 メモの編集中の入力は `MemoEditSession` が保持する。保存中も画面を操作でき、新しい入力は古い保存の完了で消えない。メモを離れるときは先に本文を隠し、通常終了では下書きの保存完了を待つ。保存に失敗したら入力を残して終了を取りやめ、再試行できる。
+
+### リリースモジュールの作成
+
+上記のReleaseビルドとテストを通してから、リポジトリのルートで実行する。
+
+```powershell
+dotnet publish src/Tahti.App/Tahti.App.csproj --configuration Release -p:PublishProfile=win-x64
+Compress-Archive -Path artifacts/release/Tahti-0.1.0-win-x64 -DestinationPath artifacts/release/Tahti-0.1.0-win-x64.zip
+```
+
+版は `Directory.Build.props` の `Version` で管理する。変更時は、ZIP作成コマンドの版も合わせる。発行先は `artifacts/release/Tahti-<版>-win-x64/` で、.NET 10、SQLiteの実行用ファイル、`README.txt` を含む。生成物はGit管理の対象外である。同じ版を再作成するときは、新しい空の発行先を `--output` で指定し、以前の配布物へのファイルの残存を防ぐ。
 
 ### 構成
 

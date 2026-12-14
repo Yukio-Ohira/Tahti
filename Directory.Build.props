@@ -23,5 +23,7 @@
     <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
     <Product>Tahti</Product>
     <Authors>Yukio Ohira</Authors>
+    <!-- 初回の実利用版。配布フォルダー名と実行ファイルの版にも使う -->
+    <Version>0.1.0</Version>
   </PropertyGroup>
 </Project>
